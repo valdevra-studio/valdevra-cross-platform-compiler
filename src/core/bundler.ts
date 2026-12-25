@@ -1,0 +1,387 @@
+/**
+ * Valdevra Zero-Dependency Web Bundler (Phase 3 Milestone)
+ * Resolves multi-file ESM imports (TS/JS), strips TypeScript annotations,
+ * compiles HTML/CSS assets, detects unused exports & circular dependencies,
+ * and emits a deterministic standalone bundle + content-hashed asset manifest.
+ */
+
+import { buildModuleGraph, compileSource, deterministicDigest } from './pipeline';
+import type { Diagnostic, ModuleGraph } from './types';
+
+export interface WorkspaceFile {
+  id: string;
+  fileName: string;
+  languageId: string;
+  content: string;
+}
+
+export interface BundleAsset {
+  originalPath: string;
+  emittedPath: string;
+  kind: 'script' | 'stylesheet' | 'document' | 'data';
+  bytes: number;
+  sha256: string;
+}
+
+export interface WebBundleResult {
+  ok: boolean;
+  entryFile: string;
+  bundleHtml: string;
+  bundledJs: string;
+  bundledCss: string;
+  hashedJsFile: string;
+  hashedCssFile: string;
+  assets: BundleAsset[];
+  graph: ModuleGraph;
+  diagnostics: Diagnostic[];
+  treeShaking: {
+    totalExports: number;
+    usedExports: string[];
+    unusedExports: string[];
+  };
+  stats: {
+    inputBytes: number;
+    jsBytes: number;
+    cssBytes: number;
+    htmlBytes: number;
+    bundleBytes: number;
+    durationMs: number;
+  };
+}
+
+function byteLen(str: string): number {
+  if (typeof TextEncoder !== 'undefined') {
+    return new TextEncoder().encode(str).length;
+  }
+  return str.length;
+}
+
+function extractNamedExports(code: string): string[] {
+  const names: string[] = [];
+  const re = /\bexport\s+(?:async\s+)?(?:function|const|let|var|class)\s+([A-Za-z_]\w*)/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(code)) !== null) {
+    names.push(m[1]);
+  }
+  return names;
+}
+
+function extractNamedImports(code: string): string[] {
+  const names: string[] = [];
+  const re = /\bimport\s+\{([^}]+)\}\s+from\s+['"][^'"]+['"]/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(code)) !== null) {
+    for (const part of m[1].split(',')) {
+      const cleaned = part.trim().split(/\s+as\s+/)[0]?.trim();
+      if (cleaned) names.push(cleaned);
+    }
+  }
+  return names;
+}
+
+function stripModuleSyntax(code: string): string {
+  return code
+    .replace(/^\s*import\s+[\s\S]*?from\s+['"][^'"]+['"];?\s*$/gm, '')
+    .replace(/^\s*import\s+['"][^'"]+['"];?\s*$/gm, '')
+    .replace(/\bexport\s+default\s+/g, '')
+    .replace(/\bexport\s+(?=(?:async\s+)?(?:function|const|let|var|class)\b)/g, '')
+    .trim();
+}
+
+export function bundleWebProject(
+  files: WorkspaceFile[],
+  options?: { entryFile?: string; optimize?: boolean }
+): WebBundleResult {
+  const start = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  const optimize = options?.optimize ?? true;
+  const entryFile = options?.entryFile ?? 'src/app.ts';
+
+  const webFiles = files.filter((f) =>
+    ['typescript', 'javascript', 'html', 'css', 'json'].includes(f.languageId)
+  );
+  const graph = buildModuleGraph(webFiles.map((f) => ({ fileName: f.fileName, content: f.content })));
+  const diagnostics: Diagnostic[] = [];
+
+  for (const cycle of graph.cycles) {
+    diagnostics.push({
+      code: 'BND-CYCLE',
+      severity: 'error',
+      category: 'import',
+      message: `Circular module dependency detected: ${cycle.join(' → ')}`,
+      suggestion: 'Extract shared types or helpers into a third module to break the cycle.',
+    });
+  }
+
+  for (const edge of graph.unresolved) {
+    diagnostics.push({
+      code: 'BND-UNRES',
+      severity: 'warning',
+      category: 'import',
+      message: `Unresolved relative import "${edge.specifier}" in ${edge.from}.`,
+      suggestion: `Verify that "${edge.to}" exists in the workspace.`,
+    });
+  }
+
+  const scriptFiles = webFiles.filter((f) => f.languageId === 'typescript' || f.languageId === 'javascript');
+  const cssFiles = webFiles.filter((f) => f.languageId === 'css');
+  const htmlFile = webFiles.find((f) => f.languageId === 'html');
+  const jsonFiles = webFiles.filter((f) => f.languageId === 'json');
+
+  // Order scripts topologically so imported dependencies execute before dependents
+  const scriptByName = new Map(scriptFiles.map((f) => [f.fileName, f]));
+  const orderedScripts: WorkspaceFile[] = [];
+  const visitedScripts = new Set<string>();
+  const visitScript = (name: string) => {
+    if (visitedScripts.has(name)) return;
+    visitedScripts.add(name);
+    for (const edge of graph.edges) {
+      if (edge.from === name && edge.resolved && scriptByName.has(edge.to)) {
+        visitScript(edge.to);
+      }
+    }
+    const mod = scriptByName.get(name);
+    if (mod) orderedScripts.push(mod);
+  };
+  const nonEntryNames = scriptFiles
+    .map((f) => f.fileName)
+    .filter((n) => n !== entryFile)
+    .sort((a, b) => a.localeCompare(b));
+  for (const name of nonEntryNames) visitScript(name);
+  if (scriptByName.has(entryFile)) visitScript(entryFile);
+
+  const allImportedNames = new Set<string>();
+  const allExports: string[] = [];
+  const emittedJsChunks: string[] = [];
+  const assets: BundleAsset[] = [];
+  let inputBytes = 0;
+
+  for (const file of orderedScripts) {
+    inputBytes += byteLen(file.content);
+    for (const imp of extractNamedImports(file.content)) allImportedNames.add(imp);
+    const compiled = compileSource({
+      source: file.content,
+      fileName: file.fileName,
+      languageId: file.languageId,
+      targetId: 'web',
+      optimize,
+    });
+    diagnostics.push(...compiled.diagnostics);
+    const fileExports = extractNamedExports(compiled.outputCode);
+    for (const exp of fileExports) {
+      if (file.fileName !== entryFile) allExports.push(exp);
+    }
+    const stripped = stripModuleSyntax(compiled.outputCode);
+    if (stripped) {
+      emittedJsChunks.push(`/* Module: ${file.fileName} */\n${stripped}`);
+    }
+  }
+
+  const usedExports = allExports.filter((n) => allImportedNames.has(n));
+  const unusedExports = allExports.filter((n) => !allImportedNames.has(n));
+  if (unusedExports.length > 0) {
+    diagnostics.push({
+      code: 'OPT-TREE',
+      severity: 'info',
+      category: 'optimization',
+      message: `Tree-shaking candidate(s): unused export(s) ${unusedExports.join(', ')}.`,
+      suggestion: 'Remove unused exports or verify they are consumed by an external entrypoint.',
+    });
+  }
+
+  const bundledJs = emittedJsChunks.join('\n\n');
+  const jsHash = deterministicDigest(bundledJs).slice(0, 8);
+  const hashedJsFile = `dist/assets/app.${jsHash}.js`;
+  assets.push({
+    originalPath: entryFile,
+    emittedPath: hashedJsFile,
+    kind: 'script',
+    bytes: byteLen(bundledJs),
+    sha256: deterministicDigest(bundledJs),
+  });
+
+  // Compile CSS files
+  const cssChunks: string[] = [];
+  for (const css of cssFiles) {
+    inputBytes += byteLen(css.content);
+    const compiled = compileSource({
+      source: css.content,
+      fileName: css.fileName,
+      languageId: 'css',
+      targetId: 'web',
+      optimize,
+    });
+    diagnostics.push(...compiled.diagnostics);
+    cssChunks.push(compiled.outputCode);
+  }
+  const bundledCss = cssChunks.join('\n');
+  const cssHash = deterministicDigest(bundledCss).slice(0, 8);
+  const hashedCssFile = `dist/assets/styles.${cssHash}.css`;
+  assets.push({
+    originalPath: cssFiles[0]?.fileName ?? 'public/styles.css',
+    emittedPath: hashedCssFile,
+    kind: 'stylesheet',
+    bytes: byteLen(bundledCss),
+    sha256: deterministicDigest(bundledCss),
+  });
+
+  // Compile JSON config files
+  let projectConfig: Record<string, unknown> = {};
+  for (const jf of jsonFiles) {
+    inputBytes += byteLen(jf.content);
+    const compiled = compileSource({
+      source: jf.content,
+      fileName: jf.fileName,
+      languageId: 'json',
+      targetId: 'web',
+      optimize,
+    });
+    diagnostics.push(...compiled.diagnostics);
+    if (compiled.ok) {
+      const isPrimaryConfig =
+        jf.fileName.endsWith('cpc.config.json') ||
+        jf.fileName.endsWith('package.json') ||
+        Object.keys(projectConfig).length === 0;
+      if (isPrimaryConfig) {
+        try {
+          const parsedJson = JSON.parse(compiled.outputCode) as unknown;
+          if (parsedJson && typeof parsedJson === 'object' && !Array.isArray(parsedJson)) {
+            projectConfig = parsedJson as Record<string, unknown>;
+          }
+        } catch {
+          // already reported by compileSource
+        }
+      }
+    }
+    assets.push({
+      originalPath: jf.fileName,
+      emittedPath: `dist/${jf.fileName.replace(/^.*\//, '')}`,
+      kind: 'data',
+      bytes: byteLen(compiled.outputCode),
+      sha256: compiled.manifest.sha256,
+    });
+  }
+
+  // Compile HTML & inject real bundled assets + live mount harness
+  const rawHtml = htmlFile?.content ?? '<!doctype html><html lang="en"><head><title>Valdevra Build</title></head><body><main><h1>Valdevra Web Output</h1></main></body></html>';
+  if (htmlFile) inputBytes += byteLen(htmlFile.content);
+  const htmlCompiled = compileSource({
+    source: rawHtml,
+    fileName: htmlFile?.fileName ?? 'public/index.html',
+    languageId: 'html',
+    targetId: 'web',
+    optimize: false,
+  });
+  diagnostics.push(...htmlCompiled.diagnostics);
+
+  const projectName = typeof projectConfig.name === 'string' ? projectConfig.name : 'valdevra-web-starter';
+  const runtimeBridge = `
+;(function(){
+  function send(level, args) {
+    try {
+      var text = Array.prototype.slice.call(args).map(function(a) {
+        if (typeof a === 'string') return a;
+        try { return JSON.stringify(a); } catch (_) { return String(a); }
+      }).join(' ');
+      if (window.parent && window.parent !== window) {
+        window.parent.postMessage({ source: 'valdevra-preview', level: level, text: text }, '*');
+      }
+    } catch (_) {}
+  }
+  ['log', 'warn', 'error'].forEach(function(level) {
+    var orig = console[level];
+    console[level] = function() {
+      send(level, arguments);
+      if (orig) orig.apply(console, arguments);
+    };
+  });
+  if (window.parent && window.parent !== window) {
+    window.parent.postMessage({ source: 'valdevra-preview', level: 'clear', text: '' }, '*');
+  }
+  try {
+    ${bundledJs}
+    const mountTarget = document.querySelector('main') || document.body;
+    const panel = document.createElement('section');
+    panel.style.cssText = 'margin-top:24px;padding:16px 20px;border:1px solid #e2e8f0;border-radius:8px;background:#f8fafc;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;color:#0f172a;';
+    const lines = [];
+    if (typeof createSummary === 'function' && typeof renderBanner === 'function') {
+      const summary = createSummary(${JSON.stringify(projectName)}, 'web');
+      const banner = renderBanner(summary);
+      lines.push('Runtime output: ' + banner);
+      lines.push('Computed bytes: ' + summary.bytes + ' B');
+      send('log', ['Executed createSummary() -> ' + banner + ' (' + summary.bytes + ' B)']);
+    } else {
+      lines.push('Bundle executed successfully with no exported createSummary() entrypoint.');
+      send('log', ['Bundle executed successfully (no createSummary entrypoint exported).']);
+    }
+    panel.innerHTML = lines.map(function(l){
+      var d = document.createElement('div');
+      d.textContent = l;
+      d.style.marginBottom = '4px';
+      return d.outerHTML;
+    }).join('');
+    mountTarget.appendChild(panel);
+  } catch (err) {
+    var msg = 'Runtime error: ' + (err && err.message ? err.message : String(err));
+    send('error', [msg]);
+    var box = document.createElement('pre');
+    box.style.cssText = 'margin-top:16px;padding:12px;background:#fef2f2;color:#991b1b;border:1px solid #fecaca;border-radius:6px;font-size:12px;';
+    box.textContent = msg;
+    (document.querySelector('main') || document.body).appendChild(box);
+  }
+})();`;
+
+  // Inject CSS and inline script safely using replacement callbacks (prevents $&/$' corruption)
+  const safeBridge = runtimeBridge.replace(/<\/script/gi, '<\\/script');
+  let bundleHtml = htmlCompiled.outputCode
+    .replace(/<link[^>]*rel=["']stylesheet["'][^>]*>/gi, '')
+    .replace(/<script[^>]*src=["'][^"']+["'][^>]*><\/script>/gi, '')
+    .replace('</head>', () => `  <style>\n${bundledCss}\n  </style>\n</head>`)
+    .replace('</body>', () => `  <script>\n${safeBridge}\n  </script>\n</body>`);
+
+  if (!bundleHtml.includes('<style>')) {
+    bundleHtml = `<style>${bundledCss}</style>\n${bundleHtml}`;
+  }
+  if (!bundleHtml.includes('<script>')) {
+    bundleHtml = `${bundleHtml}\n<script>${safeBridge}</script>`;
+  }
+
+  assets.push({
+    originalPath: htmlFile?.fileName ?? 'public/index.html',
+    emittedPath: 'dist/bundle.html',
+    kind: 'document',
+    bytes: byteLen(bundleHtml),
+    sha256: deterministicDigest(bundleHtml),
+  });
+
+  const hasErrors = diagnostics.some((d) => d.severity === 'error');
+  const durationMs = Math.max(
+    0.1,
+    Number(((typeof performance !== 'undefined' ? performance.now() : Date.now()) - start).toFixed(2))
+  );
+
+  return {
+    ok: !hasErrors,
+    entryFile,
+    bundleHtml,
+    bundledJs,
+    bundledCss,
+    hashedJsFile,
+    hashedCssFile,
+    assets,
+    graph,
+    diagnostics,
+    treeShaking: {
+      totalExports: allExports.length,
+      usedExports,
+      unusedExports,
+    },
+    stats: {
+      inputBytes,
+      jsBytes: byteLen(bundledJs),
+      cssBytes: byteLen(bundledCss),
+      htmlBytes: byteLen(htmlCompiled.outputCode),
+      bundleBytes: byteLen(bundleHtml),
+      durationMs,
+    },
+  };
+}

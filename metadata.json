@@ -1,0 +1,6 @@
+{
+  "name": "Valdevra Cross-Platform Compiler",
+  "description": "Independent multi-language compiler workbench and cross-platform export platform featuring VUIR, 20 programming languages, 5 OS targets, live toolchain diagnostics, and the cpc CLI.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

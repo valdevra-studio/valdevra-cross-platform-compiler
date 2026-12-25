@@ -1,0 +1,358 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  PROGRAMMING_LANGUAGES,
+  TARGETS,
+  WEB_FRONTENDS,
+  getCompatibility,
+} from './registry';
+import {
+  buildModuleGraph,
+  compileSource,
+  createExportPlan,
+  deterministicDigest,
+  runCliCommand,
+} from './pipeline';
+import { deserializeVuir, optimizeVuir, serializeVuir } from './vuir';
+import * as CoreApi from './index';
+
+test('registry exposes exactly 20 required programming languages and separate web frontends', () => {
+  assert.equal(PROGRAMMING_LANGUAGES.length, 20);
+  assert.equal(WEB_FRONTENDS.length, 3);
+  const osSet = new Set(TARGETS.map((t) => t.os));
+  for (const requiredOs of ['web', 'windows', 'linux', 'macos', 'android', 'ios', 'wasm']) {
+    assert.ok(osSet.has(requiredOs as never), `Missing target OS: ${requiredOs}`);
+  }
+  const ktJava = CoreApi.INTEROP_CONTRACTS.find((c) => c.id === 'kotlin-java');
+  assert.equal(ktJava?.mechanism, 'JVM Interop');
+});
+
+test('compatibility matrix rejects unsupported language/platform combinations honestly', () => {
+  const phpIos = getCompatibility('php', 'ios');
+  assert.equal(phpIos.status, 'Unsupported');
+  assert.ok(phpIos.alternative && phpIos.alternative.length > 0);
+
+  const tsWeb = getCompatibility('typescript', 'web');
+  assert.equal(tsWeb.status, 'Production Ready');
+
+  const rustLinux = getCompatibility('rust', 'linux');
+  assert.equal(rustLinux.status, 'Experimental');
+
+  const cLinux = getCompatibility('c', 'linux');
+  assert.equal(cLinux.status, 'Supported');
+});
+
+test('TypeScript frontend strips types, folds constants, and produces valid VUIR + manifest', () => {
+  const source = `
+import { util } from './util.js';
+export interface Config {
+  name: string;
+}
+export function calc(x: number): number {
+  const offset = 10 + 15;
+  return x + offset;
+}
+`;
+  const result = compileSource({
+    source,
+    fileName: 'src/calc.ts',
+    languageId: 'typescript',
+    targetId: 'web',
+    optimize: true,
+  });
+  assert.equal(result.ok, true);
+  assert.ok(!result.outputCode.includes('interface Config'));
+  assert.ok(result.outputCode.includes('= 25'));
+  assert.equal(result.vuir.vuirVersion, '1.0.0');
+  assert.ok(result.manifest.sha256.length === 64);
+
+  const roundTrip = deserializeVuir(serializeVuir(result.vuir));
+  assert.equal(roundTrip.diagnostics.filter((d) => d.severity === 'error').length, 0);
+  assert.equal(roundTrip.module?.language, 'typescript');
+});
+
+test('VUIR optimizer removes unreachable nodes after Return and folds constants', () => {
+  const { vuir, constantsFolded, deadCodeRemoved } = optimizeVuir({
+    vuirVersion: '1.0.0',
+    sourceFile: 'test.ts',
+    language: 'typescript',
+    languageVersion: '5.x',
+    target: 'web',
+    strategy: 'managed',
+    backend: 'test',
+    dependencies: [],
+    exports: [],
+    nodes: [
+      { id: '1', kind: 'Variable', name: 'sum', value: '6 * 7', location: { file: 'test.ts', line: 1, column: 1 } },
+      { id: '2', kind: 'Return', name: 'sum', location: { file: 'test.ts', line: 2, column: 1 } },
+      { id: '3', kind: 'Statement', name: 'unreachable', location: { file: 'test.ts', line: 3, column: 1 } },
+    ],
+    metadata: { preserveSemantics: true, loweringNote: '', nodeCount: 3, optimizedPasses: [] },
+  });
+  assert.equal(constantsFolded, 1);
+  assert.equal(deadCodeRemoved, 1);
+  assert.equal(vuir.nodes[0].value, '42');
+  assert.equal(vuir.nodes.length, 2);
+});
+
+test('HTML, CSS, JSON, and PHP frontends emit accurate diagnostics', () => {
+  const html = compileSource({
+    source: '<html><body><img src="a.png"></body></html>',
+    fileName: 'index.html',
+    languageId: 'html',
+    targetId: 'web',
+    optimize: false,
+  });
+  assert.ok(html.diagnostics.some((d) => d.code === 'A11Y-002'));
+  assert.ok(html.diagnostics.some((d) => d.code === 'SEO-001'));
+
+  const badJson = compileSource({
+    source: '{ "name": "valdevra", }',
+    fileName: 'bad.json',
+    languageId: 'json',
+    targetId: 'web',
+    optimize: false,
+  });
+  assert.equal(badJson.ok, false);
+  assert.ok(badJson.diagnostics.some((d) => d.code === 'JSON-001'));
+
+  const dupJson = compileSource({
+    source: '{\n  "note": "{a,b}",\n  "nested": { "name": "ok" },\n  "name": "a",\n  "name": "b"\n}',
+    fileName: 'dup.json',
+    languageId: 'json',
+    targetId: 'web',
+    optimize: false,
+  });
+  assert.equal(dupJson.ok, true);
+  const dupWarns = dupJson.diagnostics.filter((d) => d.code === 'JSON-002');
+  assert.equal(dupWarns.length, 1);
+  assert.equal(dupWarns[0]?.location?.line, 5);
+
+  const css = compileSource({
+    source: 'body { color: #000; color: #111; }',
+    fileName: 'styles.css',
+    languageId: 'css',
+    targetId: 'web',
+    optimize: true,
+  });
+  assert.ok(css.diagnostics.some((d) => d.code === 'CSS-002'));
+  assert.equal(css.outputCode, 'body{color:#000;color:#111}');
+
+  const php = compileSource({
+    source: '<?php\nnamespace App;\nclass Health {}\n',
+    fileName: 'Health.php',
+    languageId: 'php',
+    targetId: 'linux-x64',
+    optimize: false,
+  });
+  assert.equal(php.ok, true);
+  assert.ok(php.outputCode.includes('<?php'));
+  assert.ok(php.vuir.nodes.some((n) => n.kind === 'Class' && n.name === 'Health'));
+});
+
+test('module graph detects circular dependencies and resolves parent-dir imports', () => {
+  const graph = buildModuleGraph([
+    { fileName: 'src/a.ts', content: `import { b } from './b.js';` },
+    { fileName: 'src/b.ts', content: `import { a } from './a.js';` },
+  ]);
+  assert.equal(graph.cycles.length, 1);
+  assert.equal(graph.unresolved.length, 0);
+
+  const nested = buildModuleGraph([
+    { fileName: 'src/pages/home.ts', content: `import { fmt } from '../utils/format.js';` },
+    { fileName: 'src/utils/format.ts', content: `export const fmt = (x: string) => x;` },
+  ]);
+  assert.equal(nested.unresolved.length, 0);
+  assert.equal(nested.edges[0]?.to, 'src/utils/format.ts');
+  assert.equal(nested.edges[0]?.resolved, true);
+});
+
+test('export planner blocks incompatible targets and hashes deterministically', () => {
+  const blocked = createExportPlan({
+    projectName: 'demo',
+    languageId: 'php',
+    targetId: 'ios-arm64',
+    profile: 'mobile-app',
+  });
+  assert.equal(blocked.valid, false);
+  assert.ok(blocked.warnings.some((w) => w.code === 'EXP-001'));
+
+  const allowed = createExportPlan({
+    projectName: 'demo',
+    languageId: 'typescript',
+    targetId: 'web',
+    profile: 'web-app',
+  });
+  assert.equal(allowed.valid, true);
+  assert.equal(deterministicDigest('abc'), deterministicDigest('abc'));
+});
+
+test('cpc CLI executes core commands cleanly', () => {
+  const langs = runCliCommand('cpc languages');
+  assert.equal(langs.exitCode, 0);
+  assert.ok(langs.lines.some((l) => l.includes('Rust')));
+  assert.equal((langs.json as { programmingLanguagesCount?: number })?.programmingLanguagesCount, 20);
+
+  const plugins = runCliCommand('cpc plugins');
+  assert.equal(plugins.exitCode, 0);
+  assert.ok(((plugins.json as { count?: number })?.count ?? 0) >= 1);
+
+  const ver = runCliCommand('cpc --version');
+  assert.equal(ver.exitCode, 0);
+  assert.equal((ver.json as { vuirVersion?: string })?.vuirVersion, '1.0.0');
+
+  const eqFlag = runCliCommand('cpc inspect --language=rust');
+  assert.equal(eqFlag.exitCode, 0);
+  assert.equal((eqFlag.json as { id?: string })?.id, 'rust');
+
+  const inferredCheck = runCliCommand('cpc check --target linux-x64', {
+    activeFileName: 'native/main.c',
+    activeSource: '#include <stdio.h>\nint main(void) { return 0; }\n',
+  });
+  assert.equal(inferredCheck.exitCode, 0);
+  assert.equal((inferredCheck.json as { language?: string })?.language, 'c');
+
+  const bad = runCliCommand('cpc compile --language php --target ios-arm64');
+  assert.equal(bad.exitCode, 1);
+  assert.ok(bad.lines.some((l) => l.includes('FAILED')));
+
+  const doc = runCliCommand('cpc doctor');
+  assert.equal(doc.exitCode, 0);
+  assert.equal((doc.json as { zeroMandatoryDeps?: boolean })?.zeroMandatoryDeps, true);
+
+  const sbomCmd = runCliCommand('cpc sbom --language typescript --target web');
+  assert.equal(sbomCmd.exitCode, 0);
+  assert.equal((sbomCmd.json as { bomFormat?: string; specVersion?: string })?.bomFormat, 'CycloneDX');
+  assert.equal((sbomCmd.json as { specVersion?: string })?.specVersion, '1.5');
+
+  const auditFail = runCliCommand('cpc audit --language php --target ios-arm64');
+  assert.equal(auditFail.exitCode, 1);
+  assert.ok(((auditFail.json as { failed?: number })?.failed ?? 0) >= 1);
+
+  const diffCmd = runCliCommand('cpc diff --language typescript', {
+    activeFileName: 'src/sample.ts',
+    activeSource: 'export interface Info { id: number; }\nexport const total = 10 + 5;\n',
+  });
+  assert.equal(diffCmd.exitCode, 0);
+  assert.ok(diffCmd.lines.some((l) => l.startsWith('--- a/src/sample.ts')));
+  assert.ok(diffCmd.lines.some((l) => l.startsWith('+++ b/dist/sample.js')));
+  assert.ok(diffCmd.lines.some((l) => l.includes('const total = 15')));
+  assert.ok(((diffCmd.json as { added?: number; removed?: number })?.removed ?? 0) >= 1);
+
+  const inferredDiff = runCliCommand('cpc diff', {
+    activeFileName: 'src/styles.css',
+    activeSource: 'body {\n  color: #000;\n}\n',
+  });
+  assert.equal(inferredDiff.exitCode, 0);
+  assert.equal((inferredDiff.json as { languageId?: string })?.languageId, 'css');
+
+  const analyzeCmd = runCliCommand('cpc analyze', {
+    activeFileName: 'src/math.ts',
+    activeSource: '// helper\nexport function add(a: number, b: number): number {\n  return a + b;\n}\n',
+  });
+  assert.equal(analyzeCmd.exitCode, 0);
+  const analyzeJson = analyzeCmd.json as {
+    languageId?: string;
+    lines?: { total?: number; code?: number; comments?: number; blank?: number };
+    zeroMandatoryCoreDeps?: boolean;
+  };
+  assert.equal(analyzeJson.languageId, 'typescript');
+  assert.equal(analyzeJson.lines?.comments, 1);
+  assert.equal(analyzeJson.lines?.code, 3);
+  assert.equal(analyzeJson.zeroMandatoryCoreDeps, true);
+
+  const cleanCmd = runCliCommand('cpc clean');
+  assert.equal(cleanCmd.exitCode, 0);
+  assert.equal((cleanCmd.json as { cleared?: boolean })?.cleared, true);
+});
+
+test('deserializeVuir handles malformed objects safely and frontends ignore comments', () => {
+  const nullRes = deserializeVuir('null');
+  assert.equal(nullRes.module, undefined);
+  assert.ok(nullRes.diagnostics.some((d) => d.code === 'VUIR-002'));
+
+  const missingNodes = deserializeVuir('{"vuirVersion":"1.0.0","sourceFile":"a.ts","language":"typescript"}');
+  assert.equal(missingNodes.module, undefined);
+  assert.ok(missingNodes.diagnostics.some((d) => d.code === 'VUIR-002'));
+
+  const cssWithComment = compileSource({
+    source: '/* Header styles */\n.btn { /* color: red; */ color: #1d4ed8; }',
+    fileName: 'src/btn.css',
+    languageId: 'css',
+    targetId: 'web',
+    optimize: true,
+  });
+  assert.equal(cssWithComment.ok, true);
+  assert.equal(cssWithComment.vuir.nodes[0]?.name, '.btn');
+  assert.equal(cssWithComment.diagnostics.filter((d) => d.code === 'CSS-001').length, 0);
+
+  const perlWithHashComment = compileSource({
+    source: '# unmatched paren ( inside comment\nsub greet { return "ok"; }\n',
+    fileName: 'script.pl',
+    languageId: 'perl',
+    targetId: 'linux-x64',
+    optimize: false,
+  });
+  assert.equal(perlWithHashComment.ok, true);
+  assert.equal(perlWithHashComment.diagnostics.filter((d) => d.severity === 'error').length, 0);
+
+  const htmlCommentedImg = compileSource({
+    source: '<!doctype html><html lang="en"><head><title>T</title><meta name="description" content="d"></head><body><!-- <img src="old.png"> --></body></html>',
+    fileName: 'index.html',
+    languageId: 'html',
+    targetId: 'web',
+    optimize: true,
+  });
+  assert.equal(htmlCommentedImg.ok, true);
+  assert.equal(htmlCommentedImg.diagnostics.filter((d) => d.code === 'A11Y-002').length, 0);
+
+  const cssWithString = compileSource({
+    source: '.badge::after { content: "a: b;   c"; }',
+    fileName: 'src/badge.css',
+    languageId: 'css',
+    targetId: 'web',
+    optimize: true,
+  });
+  assert.equal(cssWithString.ok, true);
+  assert.equal(cssWithString.diagnostics.filter((d) => d.code === 'CSS-001').length, 0);
+  assert.equal(cssWithString.outputCode, '.badge::after{content:"a: b;   c"}');
+
+  const jsonMultiLineErr = compileSource({
+    source: '{\n  "ok": true,\n  bad\n}',
+    fileName: 'bad.json',
+    languageId: 'json',
+    targetId: 'web',
+    optimize: false,
+  });
+  assert.equal(jsonMultiLineErr.ok, false);
+  const jsonErr = jsonMultiLineErr.diagnostics.find((d) => d.code === 'JSON-001');
+  assert.equal(jsonErr?.location?.line, 3);
+
+  const tsClean = compileSource({
+    source: 'export const note = "avoid eval() and : any"; // eval() : any\nexport const row = { id: null, meta: undefined };\n',
+    fileName: 'src/clean.ts',
+    languageId: 'typescript',
+    targetId: 'web',
+    optimize: false,
+  });
+  assert.equal(tsClean.diagnostics.filter((d) => d.code === 'SEC-001' || d.code === 'TS-002').length, 0);
+  assert.ok(tsClean.outputCode.includes('{ id: null, meta: undefined }'));
+  assert.equal(tsClean.sourceMap?.lineMappings[0]?.generatedLine, 2);
+});
+
+test('public core API barrel exports working zero-dependency compiler primitives', () => {
+  assert.equal(CoreApi.PROGRAMMING_LANGUAGES.length, 20);
+  assert.equal(typeof CoreApi.compileSource, 'function');
+  assert.equal(typeof CoreApi.bundleWebProject, 'function');
+  assert.equal(typeof CoreApi.generateSbom, 'function');
+  assert.equal(typeof CoreApi.computeLineDiff, 'function');
+  const compiled = CoreApi.compileSource({
+    source: 'export const answer = 20 + 22;\n',
+    fileName: 'src/answer.ts',
+    languageId: 'typescript',
+    targetId: 'web',
+    optimize: true,
+  });
+  assert.equal(compiled.ok, true);
+  assert.ok(compiled.outputCode.includes('= 42'));
+});
