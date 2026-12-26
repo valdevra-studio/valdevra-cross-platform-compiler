@@ -224,6 +224,7 @@ export interface ArtifactManifest {
   inputBytes: number;
   outputBytes: number;
   sha256: string;
+  digestAlgorithm?: 'fnv1a-256' | 'sha256';
   signingStatus: 'unsigned' | 'required-for-distribution';
   status: SupportStatus;
   reproducible: boolean;
@@ -285,6 +286,16 @@ export interface ExportPlan {
   warnings: Diagnostic[];
   manifest: ArtifactManifest;
   summary: string;
+}
+
+export interface ToolchainProbeSpec {
+  id: string;
+  name: string;
+  binary: string;
+  args: string[];
+  languages: string[];
+  classification: 'core-bundled' | 'external-toolchain' | 'optional-sdk';
+  note: string;
 }
 
 export interface ToolchainStatus {

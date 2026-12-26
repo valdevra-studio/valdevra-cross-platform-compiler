@@ -66,26 +66,58 @@ function extractNamedExports(code: string): string[] {
   return names;
 }
 
-function extractNamedImports(code: string): string[] {
+function extractNamedImports(code: string): { names: string[]; hasWildcard: boolean } {
   const names: string[] = [];
-  const re = /\bimport\s+\{([^}]+)\}\s+from\s+['"][^'"]+['"]/g;
+  let hasWildcard = false;
+  const masked = code
+    .replace(/\/\*[\s\S]*?\*\//g, ' ')
+    .replace(/(^|[^:])\/\/.*$/gm, '$1');
+  const namedRe = /\b(?:import|export)\s+\{([^}]+)\}\s+from\s+['"][^'"]+['"]/g;
   let m: RegExpExecArray | null;
-  while ((m = re.exec(code)) !== null) {
+  while ((m = namedRe.exec(masked)) !== null) {
     for (const part of m[1].split(',')) {
-      const cleaned = part.trim().split(/\s+as\s+/)[0]?.trim();
+      const trimmed = part.trim();
+      if (!trimmed || /^type\s+/.test(trimmed)) continue;
+      const cleaned = trimmed.split(/\s+as\s+/)[0]?.trim();
       if (cleaned) names.push(cleaned);
     }
   }
-  return names;
+  const starRe = /\b(?:import|export)\s+\*\s+(?:as\s+[A-Za-z_]\w*\s+)?from\s+['"][^'"]+['"]/g;
+  if (starRe.test(masked)) {
+    hasWildcard = true;
+  }
+  return { names, hasWildcard };
 }
 
 function stripModuleSyntax(code: string): string {
-  return code
+  const aliases: string[] = [];
+  const collectAliases = (specList: string) => {
+    for (const part of specList.split(',')) {
+      const trimmed = part.trim();
+      if (!trimmed || /^type\s+/.test(trimmed)) continue;
+      const match = trimmed.match(/^([A-Za-z_]\w*)\s+as\s+([A-Za-z_]\w*)$/);
+      if (match && match[1] !== match[2]) {
+        aliases.push(`const ${match[2]} = ${match[1]};`);
+      }
+    }
+    return '';
+  };
+  const withoutNamedImports = code
+    .replace(/^\s*import\s+\{([^}]+)\}\s+from\s+['"][^'"]+['"];?\s*$/gm, (_all, specList: string) =>
+      collectAliases(specList),
+    )
+    .replace(/^\s*export\s+\{([^}]+)\}\s+from\s+['"][^'"]+['"];?\s*$/gm, (_all, specList: string) =>
+      collectAliases(specList),
+    );
+  const body = withoutNamedImports
     .replace(/^\s*import\s+[\s\S]*?from\s+['"][^'"]+['"];?\s*$/gm, '')
     .replace(/^\s*import\s+['"][^'"]+['"];?\s*$/gm, '')
+    .replace(/^\s*export\s+\*(?:\s+as\s+[A-Za-z_]\w*)?\s+from\s+['"][^'"]+['"];?\s*$/gm, '')
+    .replace(/^\s*export\s+\{[^}]*\};?\s*$/gm, '')
     .replace(/\bexport\s+default\s+/g, '')
     .replace(/\bexport\s+(?=(?:async\s+)?(?:function|const|let|var|class)\b)/g, '')
     .trim();
+  return aliases.length > 0 ? `${aliases.join('\n')}\n${body}`.trim() : body;
 }
 
 export function bundleWebProject(
@@ -150,6 +182,7 @@ export function bundleWebProject(
   if (scriptByName.has(entryFile)) visitScript(entryFile);
 
   const allImportedNames = new Set<string>();
+  let anyWildcardImport = false;
   const allExports: string[] = [];
   const emittedJsChunks: string[] = [];
   const assets: BundleAsset[] = [];
@@ -157,7 +190,9 @@ export function bundleWebProject(
 
   for (const file of orderedScripts) {
     inputBytes += byteLen(file.content);
-    for (const imp of extractNamedImports(file.content)) allImportedNames.add(imp);
+    const extracted = extractNamedImports(file.content);
+    for (const imp of extracted.names) allImportedNames.add(imp);
+    if (extracted.hasWildcard) anyWildcardImport = true;
     const compiled = compileSource({
       source: file.content,
       fileName: file.fileName,
@@ -176,8 +211,8 @@ export function bundleWebProject(
     }
   }
 
-  const usedExports = allExports.filter((n) => allImportedNames.has(n));
-  const unusedExports = allExports.filter((n) => !allImportedNames.has(n));
+  const usedExports = anyWildcardImport ? [...allExports] : allExports.filter((n) => allImportedNames.has(n));
+  const unusedExports = anyWildcardImport ? [] : allExports.filter((n) => !allImportedNames.has(n));
   if (unusedExports.length > 0) {
     diagnostics.push({
       code: 'OPT-TREE',
@@ -199,19 +234,54 @@ export function bundleWebProject(
     sha256: deterministicDigest(bundledJs),
   });
 
-  // Compile CSS files
+  // Order CSS files topologically so imported stylesheets precede dependents
+  const cssByName = new Map(cssFiles.map((f) => [f.fileName, f]));
+  const orderedCss: WorkspaceFile[] = [];
+  const visitedCss = new Set<string>();
+  const visitCss = (name: string) => {
+    if (visitedCss.has(name)) return;
+    visitedCss.add(name);
+    for (const edge of graph.edges) {
+      if (edge.from === name && edge.resolved && cssByName.has(edge.to)) {
+        visitCss(edge.to);
+      }
+    }
+    const mod = cssByName.get(name);
+    if (mod) orderedCss.push(mod);
+  };
+  const sortedCssNames = cssFiles.map((f) => f.fileName).sort((a, b) => a.localeCompare(b));
+  for (const name of sortedCssNames) visitCss(name);
+
+  // Compile CSS files, stripping local @import statements that are already inlined
   const cssChunks: string[] = [];
-  for (const css of cssFiles) {
+  for (const css of orderedCss) {
     inputBytes += byteLen(css.content);
+    const resolvedCssSpecs = new Set<string>();
+    for (const edge of graph.edges) {
+      if (edge.from === css.fileName && edge.resolved && cssByName.has(edge.to)) {
+        resolvedCssSpecs.add(edge.specifier);
+      }
+    }
+    const sourceForCompile =
+      resolvedCssSpecs.size > 0
+        ? css.content.replace(
+            /(?:\/\*[\s\S]*?\*\/)|(@import\s+(?:url\(\s*(?:"([^"]+)"|'([^']+)'|([^)\s'"]+))\s*\)|"([^"]+)"|'([^']+)')[^;]*;\s*)/gi,
+            (match, _imp, u1, u2, u3, s1, s2) => {
+              const spec = u1 ?? u2 ?? u3 ?? s1 ?? s2;
+              if (spec && resolvedCssSpecs.has(spec)) return '';
+              return match;
+            },
+          )
+        : css.content;
     const compiled = compileSource({
-      source: css.content,
+      source: sourceForCompile,
       fileName: css.fileName,
       languageId: 'css',
       targetId: 'web',
       optimize,
     });
     diagnostics.push(...compiled.diagnostics);
-    cssChunks.push(compiled.outputCode);
+    if (compiled.outputCode.trim()) cssChunks.push(compiled.outputCode);
   }
   const bundledCss = cssChunks.join('\n');
   const cssHash = deterministicDigest(bundledCss).slice(0, 8);
@@ -331,17 +401,26 @@ export function bundleWebProject(
 })();`;
 
   // Inject CSS and inline script safely using replacement callbacks (prevents $&/$' corruption)
+  const safeCss = bundledCss.replace(/<\/style/gi, '<\\/style');
   const safeBridge = runtimeBridge.replace(/<\/script/gi, '<\\/script');
+  let injectedStyle = false;
+  let injectedScript = false;
   let bundleHtml = htmlCompiled.outputCode
     .replace(/<link[^>]*rel=["']stylesheet["'][^>]*>/gi, '')
     .replace(/<script[^>]*src=["'][^"']+["'][^>]*><\/script>/gi, '')
-    .replace('</head>', () => `  <style>\n${bundledCss}\n  </style>\n</head>`)
-    .replace('</body>', () => `  <script>\n${safeBridge}\n  </script>\n</body>`);
+    .replace(/<\/head>/i, (tag) => {
+      injectedStyle = true;
+      return `  <style>\n${safeCss}\n  </style>\n${tag}`;
+    })
+    .replace(/<\/body>/i, (tag) => {
+      injectedScript = true;
+      return `  <script>\n${safeBridge}\n  </script>\n${tag}`;
+    });
 
-  if (!bundleHtml.includes('<style>')) {
-    bundleHtml = `<style>${bundledCss}</style>\n${bundleHtml}`;
+  if (!injectedStyle) {
+    bundleHtml = `<style>${safeCss}</style>\n${bundleHtml}`;
   }
-  if (!bundleHtml.includes('<script>')) {
+  if (!injectedScript) {
     bundleHtml = `${bundleHtml}\n<script>${safeBridge}</script>`;
   }
 

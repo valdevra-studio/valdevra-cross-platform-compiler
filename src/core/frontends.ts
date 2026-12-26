@@ -37,11 +37,18 @@ function findLineCol(source: string, index: number): { line: number; column: num
   return { line, column: col };
 }
 
-function checkBalancedDelimiters(source: string, file: string): Diagnostic[] {
+function checkBalancedDelimiters(
+  source: string,
+  file: string,
+  options?: { hashComments?: boolean; percentComments?: boolean; rustLifetimes?: boolean }
+): Diagnostic[] {
   const diagnostics: Diagnostic[] = [];
   const stack: Array<{ ch: string; line: number; col: number }> = [];
   const pairs: Record<string, string> = { '(': ')', '{': '}', '[': ']' };
   const closers: Record<string, string> = { ')': '(', '}': '{', ']': '[' };
+  const hashComments = options?.hashComments ?? false;
+  const percentComments = options?.percentComments ?? false;
+  const rustLifetimes = options?.rustLifetimes ?? false;
 
   let line = 1;
   let col = 0;
@@ -80,6 +87,14 @@ function checkBalancedDelimiters(source: string, file: string): Diagnostic[] {
       continue;
     }
 
+    if (hashComments && ch === '#' && next !== '[') {
+      inLineComment = true;
+      continue;
+    }
+    if (percentComments && ch === '%') {
+      inLineComment = true;
+      continue;
+    }
     if (ch === '/' && next === '/') {
       inLineComment = true;
       i += 1;
@@ -93,6 +108,14 @@ function checkBalancedDelimiters(source: string, file: string): Diagnostic[] {
       continue;
     }
     if (ch === '"' || ch === "'" || ch === '`') {
+      // In Rust, `'a`, `'static`, `'_` are lifetimes rather than char literals unless closed immediately like `'a'`
+      if (rustLifetimes && ch === "'") {
+        const isEscapedChar = next === '\\';
+        const isSingleChar = next !== undefined && source[i + 2] === "'";
+        if (!isEscapedChar && !isSingleChar && next !== undefined && /[A-Za-z_]/.test(next)) {
+          continue;
+        }
+      }
       inString = ch;
       continue;
     }
@@ -305,6 +328,26 @@ export function runJsTsFrontend(
       });
     }
 
+    // Warn on TypeScript enum declarations (not lowered to runtime JS objects by the zero-dep stripper)
+    const enumMatch = isTs && codeOnlyLine.trim().match(/^(?:export\s+)?(?:const\s+)?enum\s+([A-Za-z_]\w*)/);
+    if (enumMatch) {
+      nodes.push({
+        id: nextId('enum'),
+        kind: 'Interface',
+        name: enumMatch[1],
+        location: { file: fileName, line: lineNum, column: 1 },
+        meta: { enumDeclaration: true, requiresExternalLowering: true },
+      });
+      diagnostics.push({
+        code: 'TS-003',
+        severity: 'warning',
+        category: 'type',
+        message: `TypeScript enum "${enumMatch[1]}" is not lowered to a runtime object by Valdevra's lightweight stripper.`,
+        suggestion: 'Use a union type or "as const" object for zero-dep emission, or run host esbuild/tsc.',
+        location: { file: fileName, line: lineNum, column: 1 },
+      });
+    }
+
     // Semantic warning for eval()
     if (/\beval\s*\(/.test(codeOnlyLine)) {
       diagnostics.push({
@@ -319,7 +362,17 @@ export function runJsTsFrontend(
     // Dead code hint after unconditional return on same block line
     if (/^return\b.*;/.test(trimmed) && i + 1 < lines.length) {
       const nextTrim = lines[i + 1].trim();
-      if (nextTrim && !nextTrim.startsWith('}') && !nextTrim.startsWith('//')) {
+      const isControlBoundary =
+        !nextTrim ||
+        nextTrim.startsWith('}') ||
+        nextTrim.startsWith('//') ||
+        nextTrim.startsWith('/*') ||
+        /^case\b/.test(nextTrim) ||
+        /^default\s*:/.test(nextTrim) ||
+        /^else\b/.test(nextTrim) ||
+        /^catch\b/.test(nextTrim) ||
+        /^finally\b/.test(nextTrim);
+      if (!isControlBoundary) {
         diagnostics.push({
           code: 'OPT-001',
           severity: 'warning',
@@ -342,29 +395,52 @@ export function runJsTsFrontend(
       }
     }
 
-    // Emit JS line with TS annotations stripped
+    // Emit JS line with TS annotations stripped (preserve strings, comments, and ESM alias clauses)
     let emitted = rawLine;
-    if (isTs) {
-      emitted = emitted
-        .replace(/(\b(?:const|let|var)\s+[A-Za-z_]\w*)\s*:\s*[^=;,)]+(?=\s*=)/g, '$1')
-        .replace(/\(([^()]*)\)\s*:\s*[A-Za-z0-9_<>\[\]|&\s.]+(?=\s*\{|\s*=>)/g, '($1)')
-        .replace(/^\s*\)\s*:\s*[A-Za-z0-9_<>\[\]|&\s.]+(?=\s*\{)/g, ')')
-        .replace(/\bas\s+(?:const|[A-Za-z_][\w.<>\[\]|&\s]*)(?=[;,)\]}])/g, '')
-        .replace(/\b([A-Za-z_]\w*)\?\s*:\s*[^,)=}]+/g, '$1')
-        .replace(/([A-Za-z_]\w*)\s*:\s*(?:string|number|boolean|void|unknown|never|any|object|Record<[^>]+>|Array<[^>]+>|[A-Z][A-Za-z0-9_]*(?:\[\])?)(?=\s*[,)=]|$)/g, '$1');
-    }
+    const isModuleAliasLine = /^import\s+/.test(trimmed) || /^export\s*\{/.test(trimmed) || /^export\s+\*\s+as\s+/.test(trimmed);
+    const shouldTransform = (isTs && !isModuleAliasLine) || optimize;
+    if (shouldTransform) {
+      const strTokens: string[] = [];
+      const maskedLine = emitted.replace(
+        /"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`/g,
+        (m) => {
+          const tok = `__VDV_JS_STR_${strTokens.length}__`;
+          strTokens.push(m);
+          return tok;
+        },
+      );
+      const commentIdx = maskedLine.indexOf('//');
+      let codeSeg = commentIdx >= 0 ? maskedLine.slice(0, commentIdx) : maskedLine;
+      const commentSeg = commentIdx >= 0 ? maskedLine.slice(commentIdx) : '';
 
-    if (optimize) {
-      // Constant fold simple integer expressions: `= 2 + 3`
-      emitted = emitted.replace(/=\s*(-?\d+)\s*([+\-*])\s*(-?\d+)(?=\s*[;,)])/, (_m, a, op, b) => {
-        const na = Number(a);
-        const nb = Number(b);
-        const val = op === '+' ? na + nb : op === '-' ? na - nb : na * nb;
-        constantsFolded += 1;
-        return `= ${val}`;
-      });
-      const indent = rawLine.match(/^(\s*)/)?.[1] ?? '';
-      emitted = indent + emitted.trim().replace(/\)\s*\{/, ') {');
+      if (isTs && !isModuleAliasLine) {
+        codeSeg = codeSeg
+          .replace(/(\b(?:const|let|var)\s+[A-Za-z_]\w*)\s*:\s*[^=;,)]+(?=\s*=)/g, '$1')
+          .replace(/\(([^()]*)\)\s*:\s*[A-Za-z0-9_<>\[\]|&\s.]+(?=\s*\{|\s*=>)/g, '($1)')
+          .replace(/^\s*\)\s*:\s*[A-Za-z0-9_<>\[\]|&\s.]+(?=\s*\{)/g, ')')
+          .replace(/\bas\s+(?:const|[A-Za-z_][\w.<>\[\]|&\s]*)(?=[;,)\]}])/g, '')
+          .replace(/\b([A-Za-z_]\w*)\?\s*:\s*[^,)=}]+/g, '$1')
+          .replace(/([A-Za-z_]\w*)\s*:\s*(?:string|number|boolean|void|unknown|never|any|object|Record<[^>]+>|Array<[^>]+>|[A-Z][A-Za-z0-9_]*(?:\[\])?)(?=\s*[,)=]|$)/g, '$1');
+      }
+
+      if (optimize) {
+        codeSeg = codeSeg.replace(/=\s*(-?\d+)\s*([+\-*])\s*(-?\d+)(?=\s*[;,)])/g, (_m, a, op, b) => {
+          const na = Number(a);
+          const nb = Number(b);
+          const val = op === '+' ? na + nb : op === '-' ? na - nb : na * nb;
+          constantsFolded += 1;
+          return `= ${val}`;
+        });
+      }
+
+      emitted = (codeSeg + commentSeg).replace(
+        /__VDV_JS_STR_(\d+)__/g,
+        (_all, idx) => strTokens[Number(idx)] ?? '',
+      );
+      if (optimize) {
+        const indent = rawLine.match(/^(\s*)/)?.[1] ?? '';
+        emitted = indent + emitted.trim().replace(/\)\s*\{/, ') {');
+      }
     }
 
     const headerOffset = optimize ? 0 : 1;
@@ -547,10 +623,25 @@ export function runCssFrontend(
 ): FrontendOutput {
   const diagnostics: Diagnostic[] = checkBalancedDelimiters(source, fileName);
   const nodes: VuirNode[] = [];
+  const dependencies: string[] = [];
   let idx = 0;
 
   const commentMasked = source.replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, ' '));
-  const parseMasked = commentMasked.replace(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'/g, (m) => m.replace(/[^\n]/g, ' '));
+  const atImportRe = /@import\s+(?:url\(\s*)?['"]?([^'"\s;)]+)['"]?\s*\)?/gi;
+  let impMatch: RegExpExecArray | null;
+  while ((impMatch = atImportRe.exec(commentMasked)) !== null) {
+    const spec = impMatch[1];
+    dependencies.push(spec);
+    nodes.push({
+      id: `imp_${++idx}`,
+      kind: 'Import',
+      name: spec,
+      location: { file: fileName, ...findLineCol(commentMasked, impMatch.index) },
+    });
+  }
+  const parseMasked = commentMasked
+    .replace(/@import\s+(?:url\([^)]*\)|['"][^'"]*['"]|[^;\n]+)\s*;/gi, (m) => m.replace(/[^\n]/g, ' '))
+    .replace(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'/g, (m) => m.replace(/[^\n]/g, ' '));
   const ruleRegex = /([^{}]+)\{([^{}]*)\}/g;
   let match: RegExpExecArray | null;
   while ((match = ruleRegex.exec(parseMasked)) !== null) {
@@ -605,7 +696,8 @@ export function runCssFrontend(
         return token;
       })
       .replace(/\s+/g, ' ')
-      .replace(/\s*([{}:;,])\s*/g, '$1')
+      .replace(/\s*([{};,])\s*/g, '$1')
+      .replace(/:\s+/g, ':')
       .replace(/;}/g, '}')
       .trim()
       .replace(/__VDV_STR_(\d+)__/g, (_all, i) => strings[Number(i)] ?? '');
@@ -621,7 +713,7 @@ export function runCssFrontend(
       target: targetId,
       strategy: 'managed',
       backend: language.backend,
-      dependencies: [],
+      dependencies,
       exports: [],
       nodes,
       metadata: {
@@ -777,7 +869,7 @@ export function runPhpFrontend(
   targetId: string,
   optimize: boolean
 ): FrontendOutput {
-  const diagnostics: Diagnostic[] = checkBalancedDelimiters(source, fileName);
+  const diagnostics: Diagnostic[] = checkBalancedDelimiters(source, fileName, { hashComments: true });
   const nodes: VuirNode[] = [];
   const dependencies: string[] = [];
   const exports: string[] = [];
@@ -798,6 +890,7 @@ export function runPhpFrontend(
   lines.forEach((line, idx) => {
     const t = line.trim();
     const ln = idx + 1;
+    if (t.startsWith('//') || t.startsWith('#') || t.startsWith('/*')) return;
 
     const ns = t.match(/^namespace\s+([^;]+);/);
     if (ns) {
@@ -808,23 +901,32 @@ export function runPhpFrontend(
       dependencies.push(use[1].trim());
       nodes.push({ id: `use_${++seq}`, kind: 'Import', name: use[1].trim(), location: { file: fileName, line: ln, column: 1 } });
     }
-    const cls = t.match(/^(?:final\s+|abstract\s+)?(class|interface|trait)\s+([A-Za-z_]\w*)/);
+    const req = t.match(/^(?:require|require_once|include|include_once)\s*\(?\s*['"]([^'"]+)['"]/);
+    if (req) {
+      dependencies.push(req[1]);
+      nodes.push({ id: `req_${++seq}`, kind: 'Import', name: req[1], location: { file: fileName, line: ln, column: 1 } });
+    }
+    const cls = t.match(/^(?:final\s+|abstract\s+|readonly\s+)*(class|interface|trait|enum)\s+([A-Za-z_]\w*)/);
     if (cls) {
       exports.push(cls[2]);
       nodes.push({
         id: `php_${++seq}`,
-        kind: cls[1] === 'class' ? 'Class' : cls[1] === 'interface' ? 'Interface' : 'Trait',
+        kind: cls[1] === 'class' ? 'Class' : cls[1] === 'trait' ? 'Trait' : 'Interface',
         name: cls[2],
         location: { file: fileName, line: ln, column: 1 },
       });
     }
-    const fn = t.match(/^(?:public\s+|private\s+|protected\s+|static\s+)*function\s+([A-Za-z_]\w*)\s*\(/);
+    const fn = t.match(/^(?:public\s+|private\s+|protected\s+|static\s+|final\s+)*function\s+([A-Za-z_]\w*)\s*\(/);
     if (fn) {
       nodes.push({ id: `fn_${++seq}`, kind: 'Function', name: fn[1], location: { file: fileName, line: ln, column: 1 } });
     }
   });
 
-  if (!/declare\s*\(\s*strict_types\s*=\s*1\s*\)\s*;/.test(source)) {
+  const phpCodeOnly = source
+    .replace(/\/\*[\s\S]*?\*\//g, ' ')
+    .replace(/(^|\s)(?:\/\/|#(?![\[]))[^\n]*/g, '$1');
+
+  if (!/declare\s*\(\s*strict_types\s*=\s*1\s*\)\s*;/.test(phpCodeOnly)) {
     diagnostics.push({
       code: 'PHP-002',
       severity: 'info',
@@ -843,7 +945,10 @@ export function runPhpFrontend(
   });
 
   const outputCode = optimize
-    ? lines.map((l) => l.trim()).filter((l) => l && !l.startsWith('//')).join('\n')
+    ? lines
+        .map((l) => l.trim())
+        .filter((l) => l && !l.startsWith('//') && !(l.startsWith('#') && !l.startsWith('#[')))
+        .join('\n')
     : source;
 
   return {
@@ -885,7 +990,10 @@ export function runAdapterInspectorFrontend(
 ): FrontendOutput {
   const diagnostics: Diagnostic[] = ['python', 'ruby', 'elixir', 'lua', 'perl', 'r'].includes(language.id)
     ? []
-    : checkBalancedDelimiters(source, fileName);
+    : checkBalancedDelimiters(source, fileName, {
+        rustLifetimes: language.id === 'rust',
+        percentComments: language.id === 'erlang',
+      });
   const nodes: VuirNode[] = [];
   const dependencies: string[] = [];
   const exports: string[] = [];
@@ -895,6 +1003,17 @@ export function runAdapterInspectorFrontend(
   lines.forEach((raw, idx) => {
     const t = raw.trim();
     const ln = idx + 1;
+    if (
+      !t ||
+      t.startsWith('//') ||
+      t.startsWith('/*') ||
+      t.startsWith('*') ||
+      (t.startsWith('#') && !/^#(?:include|define|pragma|ifdef|ifndef|if|endif)\b/.test(t)) ||
+      (language.id === 'erlang' && t.startsWith('%')) ||
+      (language.id === 'lua' && t.startsWith('--'))
+    ) {
+      return;
+    }
 
     // Language-aware import extraction
     const impMatch =
@@ -913,13 +1032,13 @@ export function runAdapterInspectorFrontend(
 
     // Function / Class detection across adapter languages
     const fnMatch =
-      t.match(/^(?:pub\s+)?fn\s+([A-Za-z_]\w*)/) ||
-      t.match(/^def\s+([A-Za-z_]\w*)/) ||
+      t.match(/^(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?fn\s+([A-Za-z_]\w*)/) ||
+      t.match(/^(?:async\s+)?def\s+([A-Za-z_]\w*)/) ||
       t.match(/^func\s+(?:\([^)]*\)\s+)?([A-Za-z_]\w*)/) ||
       t.match(/^fun\s+([A-Za-z_]\w*)/) ||
       t.match(/^sub\s+([A-Za-z_]\w*)/) ||
       t.match(/^(?:local\s+)?function\s+([A-Za-z_.:]+)/) ||
-      t.match(/^(?:public|private|static|void|int|double|string|String|Future<[^>]+>)\s+([A-Za-z_]\w*)\s*\(/) ||
+      t.match(/^(?:(?:public|private|protected|internal|static|final|const|async|inline|virtual|override|extern)\s+)*(?:void|int|long|float|double|bool|char\s*\*?|size_t|auto|string|String|Task(?:<[^>]+>)?|Future<[^>]+>)\s+([A-Za-z_]\w*)\s*\(/) ||
       t.match(/^([A-Za-z_]\w*)\s*<-\s*function\s*\(/);
 
     if (fnMatch) {
@@ -928,7 +1047,7 @@ export function runAdapterInspectorFrontend(
       nodes.push({ id: `fn_${++seq}`, kind: 'Function', name, location: { file: fileName, line: ln, column: 1 } });
     }
 
-    const clsMatch = t.match(/^(?:pub\s+)?(?:public\s+|final\s+)?(?:struct|class|object|trait|protocol|defmodule|-module\()\s*([A-Za-z_]\w*)/);
+    const clsMatch = t.match(/^(?:pub\s+)?(?:(?:public|private|protected|internal|static|final|abstract|data|sealed|case)\s+)*(?:struct|class|object|trait|protocol|defmodule|-module\()\s*([A-Za-z_]\w*)/);
     if (clsMatch) {
       nodes.push({ id: `type_${++seq}`, kind: 'Class', name: clsMatch[1], location: { file: fileName, line: ln, column: 1 } });
     }

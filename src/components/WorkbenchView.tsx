@@ -155,6 +155,8 @@ export function WorkbenchView({
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const editorRef = useRef<HTMLTextAreaElement>(null);
   const editorScrollRef = useRef<HTMLDivElement>(null);
+  const verifyAbortRef = useRef<AbortController | null>(null);
+  const verifySeqRef = useRef(0);
 
   const jumpToLocation = (line: number, column = 1) => {
     const el = editorRef.current;
@@ -174,6 +176,19 @@ export function WorkbenchView({
       editorScrollRef.current.scrollTop = Math.max(0, targetIdx * 24 - 120);
     }
   };
+
+  useEffect(() => {
+    verifySeqRef.current += 1;
+    verifyAbortRef.current?.abort();
+    verifyAbortRef.current = null;
+    setNativeState({ loading: false });
+  }, [activeSampleId, languageId, source, optimize]);
+
+  useEffect(() => {
+    return () => {
+      verifyAbortRef.current?.abort();
+    };
+  }, []);
 
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
@@ -217,11 +232,12 @@ export function WorkbenchView({
 
   const matchingHostTool = useMemo(() => {
     const lang = LANGUAGES.find((l) => l.id === languageId);
-    if (!lang?.toolchainBinary) return null;
-    return toolchains.find((t) => t.binary === lang.toolchainBinary) ?? null;
+    const targetBinary = lang?.toolchainBinary ?? (languageId === 'css' ? 'esbuild' : undefined);
+    if (!targetBinary) return null;
+    return toolchains.find((t) => t.binary === targetBinary) ?? null;
   }, [languageId, toolchains]);
 
-  const canRunHostVerify = ['typescript', 'javascript', 'c', 'cpp', 'python', 'perl'].includes(languageId);
+  const canRunHostVerify = ['typescript', 'javascript', 'css', 'c', 'cpp', 'python', 'perl'].includes(languageId);
 
   const errorCount = result.diagnostics.filter((d) => d.severity === 'error').length;
   const warningCount = result.diagnostics.filter((d) => d.severity === 'warning').length;
@@ -233,14 +249,20 @@ export function WorkbenchView({
   const activePathParts = splitFilePath(fileName);
 
   const handleHostVerify = async () => {
+    verifyAbortRef.current?.abort();
+    const controller = new AbortController();
+    verifyAbortRef.current = controller;
+    const seq = ++verifySeqRef.current;
     setNativeState({ loading: true });
     try {
       const res = await fetch('/api/compile-native', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ languageId, source, optimize }),
+        signal: controller.signal,
       });
       const data = await res.json();
+      if (seq !== verifySeqRef.current) return;
       setNativeState({ loading: false, ...data });
       if (onHostVerified && data.tool) {
         onHostVerified({
@@ -252,11 +274,17 @@ export function WorkbenchView({
         });
       }
     } catch (err) {
+      if (seq !== verifySeqRef.current) return;
+      if (err instanceof DOMException && err.name === 'AbortError') return;
       setNativeState({
         loading: false,
         verified: false,
         error: err instanceof Error ? err.message : 'Host verification request failed.',
       });
+    } finally {
+      if (verifyAbortRef.current === controller) {
+        verifyAbortRef.current = null;
+      }
     }
   };
 
@@ -1198,8 +1226,8 @@ export function WorkbenchView({
                           className="flex items-center justify-between gap-3 py-2 border-b border-[#F1F5F9] text-xs font-mono"
                         >
                           <span className="text-[#0F172A] truncate">{asset.emittedPath}</span>
-                          <span className="text-[#64748B] shrink-0 tabular-nums">
-                            {asset.bytes} B · {asset.sha256.slice(0, 8)}
+                          <span className="text-[#64748B] shrink-0 tabular-nums" title="FNV-1a-256 (offline core digest)">
+                            {asset.bytes} B · fnv1a:{asset.sha256.slice(0, 8)}
                           </span>
                         </div>
                       ))}

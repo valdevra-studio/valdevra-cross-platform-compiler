@@ -150,16 +150,24 @@ export function ExportView({
     [plan, toolchains]
   );
 
+  const sbomDependencies = useMemo(() => {
+    if (plan.manifest.dependencies.length > 0) return plan.manifest.dependencies;
+    if (plan.valid && targetId === 'web' && (languageId === 'typescript' || languageId === 'javascript') && webBundle) {
+      return Array.from(new Set(webBundle.graph.edges.map((e) => e.specifier))).sort();
+    }
+    return [];
+  }, [plan.manifest.dependencies, plan.valid, targetId, languageId, webBundle]);
+
   const sbom = useMemo(
     () =>
       generateSbom({
         projectName: plan.projectName,
         languageId,
         targetId,
-        dependencies: plan.manifest.dependencies,
+        dependencies: sbomDependencies,
         toolchains,
       }),
-    [plan.projectName, languageId, targetId, plan.manifest.dependencies, toolchains]
+    [plan.projectName, languageId, targetId, sbomDependencies, toolchains]
   );
 
   const safeFileSlug =
@@ -511,7 +519,9 @@ export function ExportView({
                 <dd className="text-[#0F172A] mt-0.5">{plan.manifest.sdkRequirement}</dd>
               </div>
               <div>
-                <dt className="text-[#64748B]">Reproducible Digest</dt>
+                <dt className="text-[#64748B]">
+                  Reproducible Digest ({plan.manifest.digestAlgorithm === 'sha256' ? 'SHA-256' : 'FNV-1a-256'})
+                </dt>
                 <dd className="font-mono text-[#0F172A] mt-0.5 truncate" title={plan.manifest.sha256}>
                   {plan.manifest.sha256.slice(0, 16)}…
                 </dd>
@@ -629,7 +639,15 @@ export function ExportView({
                       {h.inputBytes} B → {h.outputBytes} B
                     </td>
                     <td className="py-2.5 px-3 text-right text-[#475569]">{h.durationMs} ms</td>
-                    <td className="py-2.5 pl-3 pr-5 text-[#64748B]">{h.digest}</td>
+                    <td
+                      className="py-2.5 pl-3 pr-5 text-[#64748B]"
+                      title={h.digestAlgorithm === 'sha256' ? 'SHA-256 (host-verified)' : 'FNV-1a-256 (offline core)'}
+                    >
+                      {h.digest}
+                      <span className="ml-1.5 text-[10px] text-[#94A3B8]">
+                        {h.digestAlgorithm === 'sha256' ? 'sha256' : 'fnv1a'}
+                      </span>
+                    </td>
                   </tr>
                 ))}
               </tbody>

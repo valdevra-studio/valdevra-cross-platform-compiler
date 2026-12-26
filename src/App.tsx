@@ -227,6 +227,7 @@ export default function App() {
       inputBytes: compiled.optimizationReport.inputBytes,
       outputBytes: compiled.optimizationReport.outputBytes,
       digest: compiled.manifest.sha256.slice(0, 12),
+      digestAlgorithm: compiled.manifest.digestAlgorithm ?? 'fnv1a-256',
       tool: toolLabel ?? compiled.language.backend,
     };
     setBuildHistory((prev) => [entry, ...prev].slice(0, 25));
@@ -253,11 +254,12 @@ export default function App() {
         inputBytes,
         outputBytes: payload.outputBytes ?? inputBytes,
         digest: (payload.sha256 ?? result.manifest.sha256).slice(0, 12),
+        digestAlgorithm: payload.sha256 ? 'sha256' : (result.manifest.digestAlgorithm ?? 'fnv1a-256'),
         tool: payload.tool,
       };
       setBuildHistory((prev) => [entry, ...prev].slice(0, 25));
     },
-    [source, fileName, languageId, targetId, result.manifest.sha256]
+    [source, fileName, languageId, targetId, result.manifest.sha256, result.manifest.digestAlgorithm]
   );
 
   const runCompile = useCallback(

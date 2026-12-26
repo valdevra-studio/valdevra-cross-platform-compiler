@@ -268,7 +268,9 @@ export function OverviewPage({
                   <span aria-hidden="true">·</span>
                   <span>{showcaseResult.outputFile}</span>
                   <span aria-hidden="true">·</span>
-                  <span>{showcaseResult.manifest.sha256.slice(0, 10)}</span>
+                  <span title="FNV-1a-256 (offline core digest)">
+                    {showcaseResult.manifest.digestAlgorithm === 'sha256' ? 'sha256' : 'fnv1a'}:{showcaseResult.manifest.sha256.slice(0, 10)}
+                  </span>
                 </div>
                 <button
                   type="button"

@@ -14,59 +14,13 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
+import { TOOLCHAIN_SPECS } from './src/core/registry.ts';
+import type { ToolchainStatus } from './src/core/types.ts';
+
 const execFileAsync = promisify(execFile);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT ?? 3000);
 const IS_PROD = process.env.NODE_ENV === 'production';
-
-interface ToolchainProbeSpec {
-  id: string;
-  name: string;
-  binary: string;
-  args: string[];
-  languages: string[];
-  classification: 'core-bundled' | 'external-toolchain' | 'optional-sdk';
-  note: string;
-}
-
-interface ToolchainStatus {
-  id: string;
-  name: string;
-  binary: string;
-  available: boolean;
-  version: string | null;
-  path: string | null;
-  languages: string[];
-  classification: 'core-bundled' | 'external-toolchain' | 'optional-sdk';
-  note: string;
-}
-
-const TOOLCHAIN_SPECS: ToolchainProbeSpec[] = [
-  { id: 'node', name: 'Node.js Runtime', binary: 'node', args: ['--version'], languages: ['javascript', 'typescript'], classification: 'external-toolchain', note: 'Required for Node.js runtime targets and cpc CLI.' },
-  { id: 'tsc', name: 'TypeScript Compiler', binary: 'tsc', args: ['--version'], languages: ['typescript'], classification: 'optional-sdk', note: 'Optional full type checker alongside Valdevra TS frontend.' },
-  { id: 'esbuild', name: 'esbuild Bundler', binary: 'esbuild', args: ['--version'], languages: ['typescript', 'javascript', 'css'], classification: 'optional-sdk', note: 'Optional high-speed JS/TS/CSS emitter.' },
-  { id: 'gcc', name: 'GCC (C Compiler)', binary: 'gcc', args: ['--version'], languages: ['c'], classification: 'external-toolchain', note: 'Emits native Linux x64 ELF64 binaries and verifies C ABI.' },
-  { id: 'gpp', name: 'G++ (C++ Compiler)', binary: 'g++', args: ['--version'], languages: ['cpp'], classification: 'external-toolchain', note: 'Emits native Linux x64 ELF64 binaries for C++.' },
-  { id: 'python3', name: 'CPython 3', binary: 'python3', args: ['--version'], languages: ['python'], classification: 'external-toolchain', note: 'Verifies syntax and emits CPython .pyc VM bytecode.' },
-  { id: 'perl', name: 'Perl 5 Interpreter', binary: 'perl', args: ['-v'], languages: ['perl'], classification: 'external-toolchain', note: 'Runs perl -c syntax validation.' },
-  { id: 'php', name: 'PHP CLI / FPM', binary: 'php', args: ['--version'], languages: ['php'], classification: 'external-toolchain', note: 'Required for executing PHP applications natively.' },
-  { id: 'rustc', name: 'Rust Compiler', binary: 'rustc', args: ['--version'], languages: ['rust'], classification: 'external-toolchain', note: 'Required for Rust ownership checks, native binaries, and WASM.' },
-  { id: 'cargo', name: 'Cargo', binary: 'cargo', args: ['--version'], languages: ['rust'], classification: 'external-toolchain', note: 'Rust package & workspace manager.' },
-  { id: 'go', name: 'Go Toolchain', binary: 'go', args: ['version'], languages: ['go'], classification: 'external-toolchain', note: 'Required for Go native compilation and cross-compilation.' },
-  { id: 'javac', name: 'Java JDK (javac)', binary: 'javac', args: ['-version'], languages: ['java', 'kotlin', 'scala'], classification: 'external-toolchain', note: 'Required for JVM .class/.jar bytecode emission.' },
-  { id: 'kotlinc', name: 'Kotlin Compiler', binary: 'kotlinc', args: ['-version'], languages: ['kotlin'], classification: 'external-toolchain', note: 'Required for Kotlin JVM/Native compilation.' },
-  { id: 'dotnet', name: '.NET SDK', binary: 'dotnet', args: ['--version'], languages: ['csharp'], classification: 'external-toolchain', note: 'Required for C# IL assembly and Native AOT builds.' },
-  { id: 'clang', name: 'Clang / LLVM', binary: 'clang', args: ['--version'], languages: ['c', 'cpp'], classification: 'external-toolchain', note: 'Optional LLVM frontend and cross-target compiler.' },
-  { id: 'swift', name: 'Swift Toolchain', binary: 'swift', args: ['--version'], languages: ['swift'], classification: 'external-toolchain', note: 'Apple Xcode / Swift toolchain for macOS & iOS.' },
-  { id: 'dart', name: 'Dart SDK', binary: 'dart', args: ['--version'], languages: ['dart'], classification: 'external-toolchain', note: 'Required for Dart AOT, JS, and Flutter packaging.' },
-  { id: 'ruby', name: 'Ruby Runtime', binary: 'ruby', args: ['--version'], languages: ['ruby'], classification: 'external-toolchain', note: 'Required for CRuby execution and syntax checks.' },
-  { id: 'scalac', name: 'Scala Compiler', binary: 'scalac', args: ['-version'], languages: ['scala'], classification: 'external-toolchain', note: 'Required for Scala JVM bytecode compilation.' },
-  { id: 'elixir', name: 'Elixir / Mix', binary: 'elixir', args: ['--version'], languages: ['elixir'], classification: 'external-toolchain', note: 'BEAM VM compilation for Elixir.' },
-  { id: 'erl', name: 'Erlang / OTP', binary: 'erl', args: ['-eval', 'io:format("~s", [erlang:system_info(otp_release)]), halt().', '-noshell'], languages: ['erlang', 'elixir'], classification: 'external-toolchain', note: 'BEAM VM runtime for Erlang/OTP releases.' },
-  { id: 'lua', name: 'Lua VM', binary: 'lua', args: ['-v'], languages: ['lua'], classification: 'external-toolchain', note: 'Lua interpreter and bytecode verification.' },
-  { id: 'rscript', name: 'R Runtime', binary: 'Rscript', args: ['--version'], languages: ['r'], classification: 'external-toolchain', note: 'Required for R statistical runtime and packaging.' },
-  { id: 'wasmld', name: 'WASM Linker (wasm-ld)', binary: 'wasm-ld', args: ['--version'], languages: ['rust', 'c', 'cpp'], classification: 'optional-sdk', note: 'Links WebAssembly / WASI modules.' },
-];
 
 let cachedToolchains: { timestamp: number; data: ToolchainStatus[] } | null = null;
 
@@ -211,10 +165,13 @@ app.post('/api/compile-native', async (req, res) => {
     res.status(400).json({ error: 'Invalid request body: languageId and source must be strings.' });
     return;
   }
-  if (source.length > 100_000) {
+  if (Buffer.byteLength(source, 'utf8') > 100_000) {
     res.status(413).json({ error: 'Source exceeds 100 KB compilation limit.' });
     return;
   }
+
+  const sanitizeTmpPath = (text: string, dir: string): string =>
+    text.replaceAll(`${dir}${path.sep}`, '').replaceAll(dir, '<workspace>');
 
   const sha256 = createHash('sha256').update(source).digest('hex');
   const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'valdevra-cpc-'));
@@ -252,7 +209,7 @@ app.post('/api/compile-native', async (req, res) => {
             const te = tscErr as { stdout?: string; stderr?: string };
             const firstLines = `${te.stdout ?? ''}\n${te.stderr ?? ''}`
               .split('\n')
-              .map((l) => l.trim().replaceAll(`${tmpDir}${path.sep}`, ''))
+              .map((l) => sanitizeTmpPath(l.trim(), tmpDir))
               .filter((l) => l && !l.includes('TS2307')) // ignore missing sibling sample imports in single-file check
               .slice(0, 3)
               .join(' | ');
@@ -273,6 +230,37 @@ app.post('/api/compile-native', async (req, res) => {
         durationMs: Number((performance.now() - start).toFixed(2)),
         stderr: '',
         note: typeCheckNotes || undefined,
+      });
+      return;
+    }
+
+    if (languageId === 'css') {
+      const esbuildPath = await resolveBinaryPath('esbuild');
+      if (!esbuildPath) {
+        res.json({ verified: false, tool: null, message: 'esbuild binary not available on host.', sha256 });
+        return;
+      }
+      const inFile = path.join(tmpDir, 'entry.css');
+      const outFile = path.join(tmpDir, 'out.css');
+      await fs.writeFile(inFile, source, 'utf8');
+      const args = [inFile, `--outfile=${outFile}`];
+      if (optimize === true) args.push('--minify');
+      await execFileAsync(esbuildPath, args, { timeout: 6000 });
+      const output = await fs.readFile(outFile, 'utf8');
+      const outHash = createHash('sha256').update(output).digest('hex');
+      const outputBytes = Buffer.byteLength(output, 'utf8');
+      res.json({
+        verified: true,
+        tool: 'esbuild',
+        artifactType: optimize === true ? 'Minified CSS3 Stylesheet' : 'Processed CSS3 Stylesheet',
+        artifactFileName: optimize === true ? 'styles.min.css' : 'styles.css',
+        artifactBase64: outputBytes <= 256_000 ? Buffer.from(output, 'utf8').toString('base64') : undefined,
+        outputBytes,
+        outputCode: output,
+        sha256: outHash,
+        durationMs: Number((performance.now() - start).toFixed(2)),
+        stderr: '',
+        note: 'Verified and emitted by host esbuild CSS pipeline.',
       });
       return;
     }
@@ -303,7 +291,7 @@ app.post('/api/compile-native', async (req, res) => {
         outputBytes: binBuf.byteLength,
         sha256: binHash,
         durationMs: Number((performance.now() - start).toFixed(2)),
-        stderr: stderr.replaceAll(`${tmpDir}${path.sep}`, '').trim(),
+        stderr: sanitizeTmpPath(stderr, tmpDir).trim(),
         note: 'Compiled natively to ELF64 without executing the resulting binary.',
       });
       return;
@@ -357,7 +345,7 @@ app.post('/api/compile-native', async (req, res) => {
         outputBytes: Buffer.byteLength(source, 'utf8'),
         sha256,
         durationMs: Number((performance.now() - start).toFixed(2)),
-        stderr: stderr.replaceAll(`${tmpDir}${path.sep}`, '').trim(),
+        stderr: sanitizeTmpPath(stderr, tmpDir).trim(),
       });
       return;
     }
@@ -370,8 +358,7 @@ app.post('/api/compile-native', async (req, res) => {
     });
   } catch (err) {
     const execErr = err as { stderr?: string; message?: string };
-    const cleanErr = (execErr.stderr || execErr.message || 'Compilation failed.')
-      .replaceAll(`${tmpDir}${path.sep}`, '')
+    const cleanErr = sanitizeTmpPath(execErr.stderr || execErr.message || 'Compilation failed.', tmpDir)
       .trim()
       .slice(0, 2000);
     res.status(422).json({

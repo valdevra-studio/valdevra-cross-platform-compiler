@@ -119,3 +119,174 @@ test('web bundler orders scripts topologically and escapes fallback HTML without
   assert.ok(bundle.bundleHtml.includes('<\\/script>'));
   assert.ok(!bundle.bundleHtml.includes('"</script>"'));
 });
+
+test('web bundler preserves aliased named imports as local bindings', () => {
+  const bundle = bundleWebProject([
+    {
+      id: 'app',
+      fileName: 'src/app.ts',
+      languageId: 'typescript',
+      content: `import { computeValue as calc } from './lib.js';\nexport function createSummary(n: string) { return { name: n, bytes: calc() }; }\nexport function renderBanner(s: { name: string; bytes: number }) { return s.name + ':' + s.bytes; }\n`,
+    },
+    {
+      id: 'lib',
+      fileName: 'src/lib.ts',
+      languageId: 'typescript',
+      content: `export function computeValue(): number { return 64; }\n`,
+    },
+  ]);
+  assert.equal(bundle.ok, true);
+  assert.ok(bundle.bundledJs.includes('const calc = computeValue;'));
+  assert.ok(bundle.treeShaking.usedExports.includes('computeValue'));
+});
+
+test('web bundler marks exports as used when imported via namespace wildcard', () => {
+  const bundle = bundleWebProject([
+    {
+      id: 'app',
+      fileName: 'src/app.ts',
+      languageId: 'typescript',
+      content: `import * as lib from './lib.js';\nexport const run = () => lib;\n`,
+    },
+    {
+      id: 'lib',
+      fileName: 'src/lib.ts',
+      languageId: 'typescript',
+      content: `export function alpha() { return 1; }\nexport function beta() { return 2; }\n`,
+    },
+  ]);
+  assert.equal(bundle.ok, true);
+  assert.deepEqual(bundle.treeShaking.unusedExports, []);
+  assert.ok(bundle.treeShaking.usedExports.includes('alpha'));
+  assert.ok(bundle.treeShaking.usedExports.includes('beta'));
+});
+
+test('web bundler ignores inline type-only import specifiers while preserving runtime aliases', () => {
+  const bundle = bundleWebProject([
+    {
+      id: 'app',
+      fileName: 'src/app.ts',
+      languageId: 'typescript',
+      content: `import { type Foo as FooAlias, helper as runHelper } from './lib.js';\nexport const out = runHelper();\n`,
+    },
+    {
+      id: 'lib',
+      fileName: 'src/lib.ts',
+      languageId: 'typescript',
+      content: `export interface Foo { id: string; }\nexport function helper() { return 7; }\nexport function unusedHelper() { return 8; }\n`,
+    },
+  ]);
+  assert.equal(bundle.ok, true);
+  assert.ok(bundle.bundledJs.includes('const runHelper = helper;'));
+  assert.ok(!bundle.bundledJs.includes('const FooAlias ='));
+  assert.deepEqual(bundle.treeShaking.usedExports, ['helper']);
+  assert.deepEqual(bundle.treeShaking.unusedExports, ['unusedHelper']);
+});
+
+test('web bundler orders CSS topologically, strips resolved local @import, and keeps external @import', () => {
+  const bundle = bundleWebProject(
+    [
+      {
+        id: 'app',
+        fileName: 'src/app.ts',
+        languageId: 'typescript',
+        content: `export const ok = true;\n`,
+      },
+      {
+        id: 'styles',
+        fileName: 'public/styles.css',
+        languageId: 'css',
+        content: [
+          '@import "./tokens.css";',
+          '@import url("https://fonts.example/a.css");',
+          '/* @import "./tokens.css"; */',
+          'body { color: var(--fg); }',
+        ].join('\n'),
+      },
+      {
+        id: 'tokens',
+        fileName: 'public/tokens.css',
+        languageId: 'css',
+        content: ':root { --fg: #0f172a; }',
+      },
+    ],
+    { optimize: false },
+  );
+  assert.equal(bundle.ok, true);
+  const tokensIdx = bundle.bundledCss.indexOf('--fg: #0f172a');
+  const bodyIdx = bundle.bundledCss.indexOf('color: var(--fg)');
+  assert.ok(tokensIdx >= 0 && bodyIdx > tokensIdx, 'Expected tokens.css before styles.css rules');
+  assert.ok(
+    !bundle.bundledCss.replace(/\/\*[\s\S]*?\*\//g, '').includes('./tokens.css'),
+    'Expected resolved local @import to be stripped',
+  );
+  assert.ok(
+    bundle.bundledCss.includes('/* @import "./tokens.css"; */'),
+    'Expected commented @import to be preserved when unoptimized',
+  );
+  assert.ok(
+    bundle.bundledCss.includes('https://fonts.example/a.css'),
+    'Expected external @import to be preserved',
+  );
+});
+
+test('web bundler strips barrel re-exports and local export lists and escapes </style> in HTML', () => {
+  const bundle = bundleWebProject(
+    [
+      {
+        id: 'app',
+        fileName: 'src/app.ts',
+        languageId: 'typescript',
+        content: [
+          "import { runHelper } from './index.js';",
+          'const localVal = runHelper();',
+          'export { localVal };',
+        ].join('\n'),
+      },
+      {
+        id: 'barrel',
+        fileName: 'src/index.ts',
+        languageId: 'typescript',
+        content: [
+          "export { type Foo, helper as runHelper } from './lib.js';",
+          "export * from './extra.js';",
+        ].join('\n'),
+      },
+      {
+        id: 'lib',
+        fileName: 'src/lib.ts',
+        languageId: 'typescript',
+        content: 'export interface Foo { n: number }\nexport function helper() { return 9; }\n',
+      },
+      {
+        id: 'extra',
+        fileName: 'src/extra.ts',
+        languageId: 'typescript',
+        content: 'export const extraFlag = true;\n',
+      },
+      {
+        id: 'styles',
+        fileName: 'public/styles.css',
+        languageId: 'css',
+        content: 'a::after { content: "</style><script>bad()</script>"; }',
+      },
+      {
+        id: 'html',
+        fileName: 'public/index.html',
+        languageId: 'html',
+        content: '<!doctype html><HTML><HEAD><TITLE>Up</TITLE></HEAD><BODY><MAIN></MAIN></BODY></HTML>',
+      },
+    ],
+    { optimize: false },
+  );
+  assert.equal(bundle.ok, true);
+  assert.ok(bundle.bundledJs.includes('const runHelper = helper;'));
+  assert.ok(!/\bexport\b/.test(bundle.bundledJs), `Unexpected export keyword left in bundle:\n${bundle.bundledJs}`);
+  assert.ok(bundle.bundleHtml.includes('<\\/style>'));
+  assert.ok(!bundle.bundleHtml.includes('"</style><script>bad()'));
+  assert.ok(bundle.bundleHtml.includes('<style>'));
+  assert.ok(bundle.bundleHtml.includes('</HEAD>'));
+  assert.ok(bundle.bundleHtml.includes('</BODY>'));
+});
+
+

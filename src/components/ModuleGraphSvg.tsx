@@ -118,6 +118,7 @@ export function ModuleGraphSvg({ graph, activeFile, onSelectFile }: ModuleGraphS
         {nodes.map((file) => {
           const pos = positions.get(file)!;
           const shortName = file.replace(/^.*\//, '');
+          const displayName = shortName.length > 18 ? `${shortName.slice(0, 17)}…` : shortName;
           const isActive = file === activeFile;
           const isCycle = cycleSet.has(file);
           const interactive = Boolean(onSelectFile);
@@ -163,7 +164,7 @@ export function ModuleGraphSvg({ graph, activeFile, onSelectFile }: ModuleGraphS
                 fontWeight={isActive ? '600' : '500'}
                 fill={isCycle ? '#B91C1C' : isActive ? '#1D4ED8' : '#0F172A'}
               >
-                {shortName}
+                {displayName}
               </text>
             </g>
           );

@@ -38,3 +38,15 @@ test('evaluateReleaseGates fails incompatible exports and flags signing requirem
   const webGates = evaluateReleaseGates(webPlan, []);
   assert.equal(webGates.every((g) => g.status === 'pass'), true);
 });
+
+test('generateSbom deduplicates and ignores blank dependencies', () => {
+  const sbom = generateSbom({
+    projectName: 'dedupe-check',
+    languageId: 'typescript',
+    targetId: 'web',
+    dependencies: ['./utils.js', '  ./utils.js  ', '', '   ', './math.js'],
+  });
+  const libs = sbom.components.filter((c) => c.type === 'library').map((c) => c.name);
+  assert.deepEqual(libs, ['./utils.js', './math.js']);
+});
+

@@ -181,7 +181,7 @@ export function deserializeVuir(raw: string): { module?: VuirModule; diagnostics
   try {
     const parsed = JSON.parse(raw) as unknown;
     const diagnostics = validateVuir(parsed as VuirModule);
-    const hasFatal = diagnostics.some((d) => d.code === 'VUIR-002');
+    const hasFatal = diagnostics.some((d) => d.severity === 'error');
     return { module: hasFatal ? undefined : (parsed as VuirModule), diagnostics };
   } catch (err) {
     return {

@@ -52,6 +52,7 @@ export interface BuildHistoryEntry {
   inputBytes: number;
   outputBytes: number;
   digest: string;
+  digestAlgorithm?: 'fnv1a-256' | 'sha256';
   tool: string;
 }
 
@@ -63,8 +64,9 @@ export function generateSbom(params: {
   toolchains?: ToolchainStatus[];
 }): CycloneDxSbom {
   const language = getLanguageById(params.languageId);
+  const uniqueDeps = Array.from(new Set(params.dependencies.map((d) => d.trim()).filter(Boolean)));
   const digest = deterministicDigest(
-    `${params.projectName}|${params.languageId}|${params.targetId}|${params.dependencies.join(',')}`
+    `${params.projectName}|${params.languageId}|${params.targetId}|${uniqueDeps.join(',')}`
   );
 
   const components: SbomComponent[] = [
@@ -77,6 +79,7 @@ export function generateSbom(params: {
       properties: [
         { name: 'valdevra:classification', value: 'essential-internal' },
         { name: 'valdevra:thirdPartyRuntimeDeps', value: '0' },
+        { name: 'valdevra:offlineDigestAlgorithm', value: 'fnv1a-256' },
       ],
     },
   ];
@@ -96,7 +99,7 @@ export function generateSbom(params: {
     });
   }
 
-  for (const dep of params.dependencies) {
+  for (const dep of uniqueDeps) {
     components.push({
       type: 'library',
       name: dep,
@@ -183,7 +186,7 @@ export function evaluateReleaseGates(
       id: 'repro',
       name: 'Reproducible Manifest',
       status: plan.manifest.reproducible && plan.manifest.sha256.length === 64 ? 'pass' : 'fail',
-      detail: `Deterministic manifest digest ${plan.manifest.sha256.slice(0, 12)} recorded.`,
+      detail: `Deterministic ${plan.manifest.digestAlgorithm ?? 'fnv1a-256'} digest ${plan.manifest.sha256.slice(0, 12)} recorded (host verification emits SHA-256).`,
     },
   ];
 }

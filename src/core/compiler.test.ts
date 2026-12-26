@@ -275,6 +275,10 @@ test('deserializeVuir handles malformed objects safely and frontends ignore comm
   assert.equal(missingNodes.module, undefined);
   assert.ok(missingNodes.diagnostics.some((d) => d.code === 'VUIR-002'));
 
+  const badVersion = deserializeVuir('{"vuirVersion":"9.9.9","sourceFile":"a.ts","language":"typescript","nodes":[]}');
+  assert.equal(badVersion.module, undefined);
+  assert.ok(badVersion.diagnostics.some((d) => d.code === 'VUIR-001'));
+
   const cssWithComment = compileSource({
     source: '/* Header styles */\n.btn { /* color: red; */ color: #1d4ed8; }',
     fileName: 'src/btn.css',
@@ -356,3 +360,344 @@ test('public core API barrel exports working zero-dependency compiler primitives
   assert.equal(compiled.ok, true);
   assert.ok(compiled.outputCode.includes('= 42'));
 });
+
+test('frontends avoid mutating strings/comments and preserve control-flow boundaries after return', () => {
+  const tsStrFold = compileSource({
+    source: [
+      'export const expr = "x = 2 + 3"; // y = 4 + 5',
+      'export function route(kind: string): number {',
+      '  switch (kind) {',
+      '    case "a":',
+      '      return 1;',
+      '    case "b":',
+      '      return 2;',
+      '    default:',
+      '      return 0;',
+      '  }',
+      '}',
+    ].join('\n'),
+    fileName: 'src/edge.ts',
+    languageId: 'typescript',
+    targetId: 'web',
+    optimize: true,
+  });
+  assert.equal(tsStrFold.ok, true);
+  assert.ok(tsStrFold.outputCode.includes('"x = 2 + 3"'));
+  assert.ok(tsStrFold.outputCode.includes('case "b":'));
+  assert.ok(tsStrFold.outputCode.includes('default:'));
+  assert.equal(tsStrFold.diagnostics.filter((d) => d.code === 'OPT-001').length, 0);
+
+  const phpHashComment = compileSource({
+    source: '<?php\n# unmatched paren ( in PHP comment\n#[AllowDynamicProperties]\nclass Ok {}\n',
+    fileName: 'src/Ok.php',
+    languageId: 'php',
+    targetId: 'linux-x64',
+    optimize: false,
+  });
+  assert.equal(phpHashComment.ok, true);
+  assert.equal(phpHashComment.diagnostics.filter((d) => d.severity === 'error').length, 0);
+});
+
+test('module graph ignores commented imports, derives mobile native extensions, and exposes 24 shared toolchain specs', () => {
+  const graph = buildModuleGraph([
+    {
+      fileName: 'src/a.ts',
+      content: '// import { ghost } from "./missing.js";\n/* import { other } from "./nope.js"; */\nexport const ok = 1;\n',
+    },
+    {
+      fileName: 'public/index.html',
+      content: '<!doctype html><!-- <script src="./deleted.js"></script> --><html><body></body></html>',
+    },
+  ]);
+  assert.equal(graph.unresolved.length, 0);
+  assert.equal(graph.edges.length, 0);
+
+  const cAndroid = createExportPlan({
+    projectName: 'valcore',
+    languageId: 'c',
+    targetId: 'android-arm64',
+    profile: 'shared-library',
+  });
+  assert.equal(cAndroid.manifest.outputFile, 'dist/libvalcore.so');
+  assert.equal(cAndroid.manifest.digestAlgorithm, 'fnv1a-256');
+
+  const rustIos = createExportPlan({
+    projectName: 'valcore',
+    languageId: 'rust',
+    targetId: 'ios-arm64',
+    profile: 'shared-library',
+  });
+  assert.equal(rustIos.manifest.outputFile, 'dist/libvalcore.a');
+
+  assert.equal(CoreApi.TOOLCHAIN_SPECS.length, 24);
+  assert.ok(CoreApi.TOOLCHAIN_SPECS.some((t) => t.binary === 'gcc'));
+  assert.ok(CoreApi.TOOLCHAIN_SPECS.some((t) => t.binary === 'wasm-ld'));
+});
+
+test('cpc CLI supports smart default target inference plus create, dev, test, and deploy commands', () => {
+  const rustCompile = runCliCommand('cpc compile --language rust');
+  assert.equal(rustCompile.exitCode, 0);
+  assert.equal((rustCompile.json as { targetId?: string })?.targetId, 'linux-x64');
+
+  const created = runCliCommand('cpc create demo-app --language c');
+  assert.equal(created.exitCode, 0);
+  assert.equal((created.json as { target?: string; dryRun?: boolean })?.target, 'linux-x64');
+  assert.equal((created.json as { dryRun?: boolean })?.dryRun, true);
+
+  const dev = runCliCommand('cpc dev');
+  assert.equal(dev.exitCode, 0);
+  assert.equal((dev.json as { port?: number })?.port, 3000);
+
+  const tests = runCliCommand('cpc test');
+  assert.equal(tests.exitCode, 0);
+  assert.ok(((tests.json as { suites?: string[] })?.suites ?? []).length >= 5);
+
+  const deployBlocked = runCliCommand('cpc deploy --language php --target ios-arm64');
+  assert.equal(deployBlocked.exitCode, 1);
+  assert.equal((deployBlocked.json as { blocked?: boolean })?.blocked, true);
+});
+
+test('frontends handle Rust lifetimes, Erlang comments, CSS @import, and PHP require_once/comments accurately', () => {
+  const rustLifetimes = compileSource({
+    source: "pub fn longest<'a>(x: &'a str, y: &'a str) -> &'a str { if x.len() > y.len() { x } else { y } }\n",
+    fileName: 'src/lib.rs',
+    languageId: 'rust',
+    targetId: 'linux-x64',
+    optimize: false,
+  });
+  assert.equal(rustLifetimes.ok, true);
+  assert.equal(rustLifetimes.diagnostics.filter((d) => d.severity === 'error').length, 0);
+
+  const erlangComment = compileSource({
+    source: '-module(demo).\n% comment with unmatched paren (\nstatus() -> ok.\n',
+    fileName: 'src/demo.erl',
+    languageId: 'erlang',
+    targetId: 'linux-x64',
+    optimize: false,
+  });
+  assert.equal(erlangComment.ok, true);
+  assert.equal(erlangComment.diagnostics.filter((d) => d.severity === 'error').length, 0);
+
+  const cssImport = compileSource({
+    source: '@import "./tokens.css";\nbody { color: #0f172a; }\n',
+    fileName: 'public/app.css',
+    languageId: 'css',
+    targetId: 'web',
+    optimize: false,
+  });
+  assert.equal(cssImport.ok, true);
+  assert.deepEqual(cssImport.vuir.dependencies, ['./tokens.css']);
+
+  const phpCommentedStrict = compileSource({
+    source: "<?php\n// declare(strict_types=1);\nrequire_once 'vendor/autoload.php';\nclass Api {}\n",
+    fileName: 'api/Api.php',
+    languageId: 'php',
+    targetId: 'linux-x64',
+    optimize: false,
+  });
+  assert.equal(phpCommentedStrict.ok, true);
+  assert.ok(phpCommentedStrict.diagnostics.some((d) => d.code === 'PHP-002'));
+  assert.ok(phpCommentedStrict.vuir.dependencies.includes('vendor/autoload.php'));
+});
+
+test('cpc sbom extracts real file dependencies and cpc build reports live bundleSummary', () => {
+  const sbomRes = runCliCommand('cpc sbom', {
+    activeFileName: 'src/app.ts',
+    activeSource: `import { fmt } from './fmt.js';\nexport const out = fmt(1);\n`,
+  });
+  assert.equal(sbomRes.exitCode, 0);
+  const comps = (sbomRes.json as { components?: Array<{ name: string }> })?.components ?? [];
+  assert.ok(comps.some((c) => c.name === './fmt.js'));
+
+  const buildRes = runCliCommand('cpc build --optimize', {
+    bundleSummary: {
+      ok: true,
+      entryFile: 'src/app.ts',
+      files: 5,
+      hashedJsFile: 'dist/assets/app.12345678.js',
+      hashedCssFile: 'dist/assets/styles.87654321.css',
+      jsBytes: 420,
+      cssBytes: 180,
+      bundleBytes: 2100,
+      durationMs: 3.2,
+      usedExports: ['formatBytes'],
+      unusedExports: ['computeChecksumLabel'],
+      cycles: [],
+    },
+  });
+  assert.equal(buildRes.exitCode, 0);
+  assert.ok(buildRes.lines.some((l) => l.includes('dist/assets/app.12345678.js')));
+  assert.ok(buildRes.lines.some((l) => l.includes('5 modules bundled')));
+});
+
+test('TypeScript enum emits TS-003 warning and interop registry covers .NET and Swift contracts', () => {
+  const enumRes = compileSource({
+    source: 'export enum Mode {\n  Dev = "dev",\n  Prod = "prod",\n}\nexport const note = "enum Fake {}";\n',
+    fileName: 'src/mode.ts',
+    languageId: 'typescript',
+    targetId: 'web',
+    optimize: false,
+  });
+  const ts003 = enumRes.diagnostics.filter((d) => d.code === 'TS-003');
+  assert.equal(ts003.length, 1);
+  assert.equal(ts003[0]?.severity, 'warning');
+  assert.ok(ts003[0]?.message.includes('Mode'));
+
+  assert.ok(CoreApi.INTEROP_CONTRACTS.some((c) => c.mechanism === '.NET Interop' && c.id === 'csharp-native-pinvoke'));
+  assert.ok(CoreApi.INTEROP_CONTRACTS.some((c) => c.mechanism === 'C ABI / FFI' && c.id === 'swift-c-abi'));
+});
+
+test('CSS @import stays out of selectors, PHP strips # comments cleanly, and adapter inspector ignores comments', () => {
+  const cssRes = compileSource({
+    source: '@import "./tokens.css";\nbody { color: #0f172a; }\n',
+    fileName: 'public/app.css',
+    languageId: 'css',
+    targetId: 'web',
+    optimize: false,
+  });
+  const ruleNode = cssRes.vuir.nodes.find((n) => n.kind === 'Rule');
+  assert.equal(ruleNode?.name, 'body');
+
+  const phpOpt = compileSource({
+    source: '<?php\n# legacy comment\n#[AllowDynamicProperties]\nclass Service {}\n',
+    fileName: 'api/Service.php',
+    languageId: 'php',
+    targetId: 'linux-x64',
+    optimize: true,
+  });
+  assert.ok(!phpOpt.outputCode.includes('# legacy comment'));
+  assert.ok(phpOpt.outputCode.includes('#[AllowDynamicProperties]'));
+
+  const rustRes = compileSource({
+    source: '// pub fn old_fn() {}\n// use std::fs;\npub async fn fetch_data() -> i32 { 1 }\n',
+    fileName: 'src/net.rs',
+    languageId: 'rust',
+    targetId: 'linux-x64',
+    optimize: false,
+  });
+  assert.deepEqual(rustRes.vuir.exports, ['fetch_data']);
+  assert.deepEqual(rustRes.vuir.dependencies, []);
+});
+
+test('module graph skips import type cycles, tracks CSS @import and re-exports, and cpc analyze/diff infer target', () => {
+  const graph = buildModuleGraph([
+    { fileName: 'src/a.ts', content: "import type { B } from './b.js';\nexport { helper } from './c.js';\nexport type A = B;\n" },
+    { fileName: 'src/b.ts', content: "import type { A } from './a.js';\nexport type B = { ref?: A };\n" },
+    { fileName: 'src/c.ts', content: 'export const helper = 1;\n' },
+    { fileName: 'public/app.css', content: '@import "./tokens.css";\nbody { margin: 0; }\n' },
+    { fileName: 'public/tokens.css', content: ':root { --fg: #0f172a; }\n' },
+  ]);
+  assert.equal(graph.cycles.length, 0);
+  assert.ok(graph.edges.some((e) => e.from === 'src/a.ts' && e.to === 'src/c.ts' && e.resolved));
+  assert.ok(graph.edges.some((e) => e.from === 'public/app.css' && e.to === 'public/tokens.css' && e.resolved));
+
+  const analyzeLua = runCliCommand('cpc analyze --language lua', {
+    activeFileName: 'src/demo.lua',
+    activeSource: '-- lua comment\nlocal function run()\n  return 1\nend\n',
+  });
+  assert.equal(analyzeLua.exitCode, 0);
+  const analyzeJson = analyzeLua.json as { targetId?: string; lines?: { comments?: number } };
+  assert.equal(analyzeJson.targetId, 'linux-x64');
+  assert.equal(analyzeJson.lines?.comments, 1);
+
+  const diffRust = runCliCommand('cpc diff --language rust', {
+    activeFileName: 'src/lib.rs',
+    activeSource: 'pub fn ok() -> i32 { 1 }\n',
+  });
+  assert.equal(diffRust.exitCode, 0);
+  assert.equal((diffRust.json as { targetId?: string })?.targetId, 'linux-x64');
+});
+
+test('module graph resolves directory index barrels and .tsx/.mjs extensions', () => {
+  const graph = buildModuleGraph([
+    {
+      fileName: 'src/app.ts',
+      content: "import { util } from './utils';\nimport { view } from './card';\nimport { mod } from './helper.mjs';\n",
+    },
+    { fileName: 'src/utils/index.ts', content: 'export const util = 1;\n' },
+    { fileName: 'src/card.tsx', content: 'export const view = 2;\n' },
+    { fileName: 'src/helper.mjs', content: 'export const mod = 3;\n' },
+  ]);
+  assert.equal(graph.unresolved.length, 0);
+  assert.ok(graph.edges.some((e) => e.from === 'src/app.ts' && e.to === 'src/utils/index.ts' && e.resolved));
+  assert.ok(graph.edges.some((e) => e.from === 'src/app.ts' && e.to === 'src/card.tsx' && e.resolved));
+  assert.ok(graph.edges.some((e) => e.from === 'src/app.ts' && e.to === 'src/helper.mjs' && e.resolved));
+});
+
+test('CSS minifier preserves descendant pseudo-class combinators and adapter inspector detects async def and multi-modifier signatures', () => {
+  const css = compileSource({
+    source: '.card :first-child { margin: 0; color: #0f172a; }\n',
+    fileName: 'public/cards.css',
+    languageId: 'css',
+    targetId: 'web',
+    optimize: true,
+  });
+  assert.equal(css.ok, true);
+  assert.ok(css.outputCode.includes('.card :first-child{margin:0;color:#0f172a}'), css.outputCode);
+
+  const py = compileSource({
+    source: 'async def fetch_item(item_id: int) -> dict:\n    return {"id": item_id}\n',
+    fileName: 'src/api.py',
+    languageId: 'python',
+    targetId: 'linux-x64',
+    optimize: false,
+  });
+  assert.deepEqual(py.vuir.exports, ['fetch_item']);
+
+  const java = compileSource({
+    source: 'public final class App {\n    public static void main(String[] args) {}\n}\n',
+    fileName: 'src/App.java',
+    languageId: 'java',
+    targetId: 'linux-x64',
+    optimize: false,
+  });
+  assert.deepEqual(java.vuir.exports, ['main']);
+  assert.ok(java.vuir.nodes.some((n) => n.kind === 'Class' && n.name === 'App'));
+
+  const cs = compileSource({
+    source: 'public static class Runner {\n    public static void Main() {}\n}\n',
+    fileName: 'src/Runner.cs',
+    languageId: 'csharp',
+    targetId: 'windows-x64',
+    optimize: false,
+  });
+  assert.deepEqual(cs.vuir.exports, ['Main']);
+  assert.ok(cs.vuir.nodes.some((n) => n.kind === 'Class' && n.name === 'Runner'));
+
+  const kt = compileSource({
+    source: 'data class User(val id: Int)\n',
+    fileName: 'src/User.kt',
+    languageId: 'kotlin',
+    targetId: 'android-arm64',
+    optimize: false,
+  });
+  assert.ok(kt.vuir.nodes.some((n) => n.kind === 'Class' && n.name === 'User'));
+});
+
+test('TypeScript stripping preserves string literals and comments, and cpc compile/diff use accurate labels and fallback names', () => {
+  const ts = compileSource({
+    source: [
+      'export const note: string = "status: string, treat as const, ok"; // label: number, x as string;',
+      'const a = 2 + 3; const b = 4 * 5;',
+    ].join('\n'),
+    fileName: 'src/strings.ts',
+    languageId: 'typescript',
+    targetId: 'web',
+    optimize: true,
+  });
+  assert.equal(ts.ok, true);
+  assert.ok(ts.outputCode.includes('"status: string, treat as const, ok"'), ts.outputCode);
+  assert.ok(ts.outputCode.includes('// label: number, x as string;'), ts.outputCode);
+  assert.ok(ts.outputCode.includes('const a = 5; const b = 20;'), ts.outputCode);
+
+  const cliCompile = runCliCommand('cpc compile --language typescript --target web');
+  assert.equal(cliCompile.exitCode, 0);
+  assert.ok(cliCompile.lines.some((l) => l.includes('fnv1a-256 ')));
+
+  const cliDiff = runCliCommand('cpc diff --language rust');
+  assert.equal(cliDiff.exitCode, 0);
+  assert.equal((cliDiff.json as { fromFile?: string })?.fromFile, 'sample.rs');
+});
+
+
+

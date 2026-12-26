@@ -27,6 +27,8 @@ const PRESET_COMMANDS = [
   'cpc compile --language typescript --target web --optimize',
   'cpc export --language c --target linux-x64',
   'cpc export --language php --target ios-arm64',
+  'cpc create demo-app --language rust',
+  'cpc deploy --language c --target linux-x64',
 ];
 
 export function CliView({ toolchains, activeFileName, activeSource, webBundle }: CliViewProps) {
@@ -54,49 +56,29 @@ export function CliView({ toolchains, activeFileName, activeSource, webBundle }:
       setInput('');
       return;
     }
-    let output: CliCommandOutput;
     const normalizedCmd = trimmed.replace(/^cpc\s+/, '');
-    const isBuildCmd = /^build(\s|$)/.test(normalizedCmd);
     const wantsJson = /\s--json(\s|$)/.test(` ${normalizedCmd}`);
-    if (isBuildCmd && webBundle) {
-      output = {
-        command: trimmed,
-        exitCode: webBundle.ok ? 0 : 1,
-        lines: wantsJson
-          ? [
-              JSON.stringify(
-                {
-                  ok: webBundle.ok,
-                  entryFile: webBundle.entryFile,
-                  files: webBundle.graph.files.length,
-                  hashedJsFile: webBundle.hashedJsFile,
-                  hashedCssFile: webBundle.hashedCssFile,
-                  bundleBytes: webBundle.stats.bundleBytes,
-                  jsBytes: webBundle.stats.jsBytes,
-                  cssBytes: webBundle.stats.cssBytes,
-                  durationMs: webBundle.stats.durationMs,
-                  treeShaking: webBundle.treeShaking,
-                  cycles: webBundle.graph.cycles,
-                },
-                null,
-                2
-              ),
-            ]
-          : [
-              `${trimmed} (${webBundle.stats.durationMs} ms)`,
-              `  Status:       ${webBundle.ok ? 'OK' : 'FAILED'}`,
-              `  Entry:        ${webBundle.entryFile}`,
-              `  Files:        ${webBundle.graph.files.length} modules bundled`,
-              `  JS Asset:     ${webBundle.hashedJsFile} (${webBundle.stats.jsBytes} B)`,
-              `  CSS Asset:    ${webBundle.hashedCssFile} (${webBundle.stats.cssBytes} B)`,
-              `  HTML Bundle:  dist/bundle.html (${webBundle.stats.bundleBytes} B)`,
-              `  Tree Shaking: ${webBundle.treeShaking.usedExports.length}/${webBundle.treeShaking.totalExports} exports used (unused: ${webBundle.treeShaking.unusedExports.join(', ') || 'none'})`,
-              `  Cycles:       ${webBundle.graph.cycles.length}`,
-            ],
-      };
-    } else {
-      output = runCliCommand(trimmed, { toolchains, activeFileName, activeSource });
-    }
+    const bundleSummary = webBundle
+      ? {
+          ok: webBundle.ok,
+          entryFile: webBundle.entryFile,
+          files: webBundle.graph.files.length,
+          hashedJsFile: webBundle.hashedJsFile,
+          hashedCssFile: webBundle.hashedCssFile,
+          jsBytes: webBundle.stats.jsBytes,
+          cssBytes: webBundle.stats.cssBytes,
+          bundleBytes: webBundle.stats.bundleBytes,
+          durationMs: webBundle.stats.durationMs,
+          usedExports: webBundle.treeShaking.usedExports,
+          unusedExports: webBundle.treeShaking.unusedExports,
+          cycles: webBundle.graph.cycles,
+        }
+      : undefined;
+    const rawOutput = runCliCommand(trimmed, { toolchains, activeFileName, activeSource, bundleSummary });
+    const output: CliCommandOutput =
+      wantsJson && rawOutput.json !== undefined
+        ? { ...rawOutput, lines: [JSON.stringify(rawOutput.json, null, 2)] }
+        : rawOutput;
     setHistory((prev) => [...prev, output]);
     setCmdHistory((prev) => [trimmed, ...prev]);
     setHistoryIdx(-1);

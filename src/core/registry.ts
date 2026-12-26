@@ -13,6 +13,7 @@ import type {
   SupportStatus,
   TargetDefinition,
   TargetOS,
+  ToolchainProbeSpec,
 } from './types';
 
 export const COMPILER_VERSION = '0.9.0-web-milestone';
@@ -895,6 +896,28 @@ export const INTEROP_CONTRACTS: InteropContract[] = [
     notes: 'Zero serialization overhead inside the same OTP node.',
   },
   {
+    id: 'csharp-native-pinvoke',
+    from: 'C# (.NET)',
+    to: 'C / C++',
+    mechanism: '.NET Interop',
+    callingConvention: 'P/Invoke (LibraryImport / DllImport, Cdecl / StdCall)',
+    memoryOwnership: 'Pinned GC handles or explicit Marshal.FreeHGlobal across boundary',
+    errorPropagation: 'Marshal last error / HRESULT codes or status envelopes',
+    status: 'Planned',
+    notes: 'Requires matching native shared library (.dll / .so / .dylib) and .NET SDK.',
+  },
+  {
+    id: 'swift-c-abi',
+    from: 'Swift',
+    to: 'C / C++',
+    mechanism: 'C ABI / FFI',
+    callingConvention: '@_cdecl / module.modulemap C bridging header',
+    memoryOwnership: 'Manual UnsafePointer lifetime or ARC-bridged retained opaque handle',
+    errorPropagation: 'C error pointer out-params or tagged status codes (no Swift throw across C ABI)',
+    status: 'Planned',
+    notes: 'Official Apple framework packaging requires macOS host and Xcode SDK.',
+  },
+  {
     id: 'web-php-rpc',
     from: 'TypeScript / JS',
     to: 'PHP / Python / Go / Ruby',
@@ -958,4 +981,35 @@ export const PLUGINS: PluginDescriptor[] = [
     status: 'not-installed',
     description: 'Optional external bridge for Android SDK/NDK and Apple Xcode signing workflows.',
   },
+];
+
+/**
+ * Canonical external toolchain probe catalog shared by the Express API server
+ * (`server.ts`) and the standalone CLI (`bin/cpc.ts`).
+ */
+export const TOOLCHAIN_SPECS: ToolchainProbeSpec[] = [
+  { id: 'node', name: 'Node.js Runtime', binary: 'node', args: ['--version'], languages: ['javascript', 'typescript'], classification: 'external-toolchain', note: 'Required for Node.js runtime targets and cpc CLI.' },
+  { id: 'tsc', name: 'TypeScript Compiler', binary: 'tsc', args: ['--version'], languages: ['typescript'], classification: 'optional-sdk', note: 'Optional full type checker alongside Valdevra TS frontend.' },
+  { id: 'esbuild', name: 'esbuild Bundler', binary: 'esbuild', args: ['--version'], languages: ['typescript', 'javascript', 'css'], classification: 'optional-sdk', note: 'Optional high-speed JS/TS/CSS emitter.' },
+  { id: 'gcc', name: 'GCC (C Compiler)', binary: 'gcc', args: ['--version'], languages: ['c'], classification: 'external-toolchain', note: 'Emits native Linux x64 ELF64 binaries and verifies C ABI.' },
+  { id: 'gpp', name: 'G++ (C++ Compiler)', binary: 'g++', args: ['--version'], languages: ['cpp'], classification: 'external-toolchain', note: 'Emits native Linux x64 ELF64 binaries for C++.' },
+  { id: 'python3', name: 'CPython 3', binary: 'python3', args: ['--version'], languages: ['python'], classification: 'external-toolchain', note: 'Verifies syntax and emits CPython .pyc VM bytecode.' },
+  { id: 'perl', name: 'Perl 5 Interpreter', binary: 'perl', args: ['-v'], languages: ['perl'], classification: 'external-toolchain', note: 'Runs perl -c syntax validation.' },
+  { id: 'php', name: 'PHP CLI / FPM', binary: 'php', args: ['--version'], languages: ['php'], classification: 'external-toolchain', note: 'Required for executing PHP applications natively.' },
+  { id: 'rustc', name: 'Rust Compiler', binary: 'rustc', args: ['--version'], languages: ['rust'], classification: 'external-toolchain', note: 'Required for Rust ownership checks, native binaries, and WASM.' },
+  { id: 'cargo', name: 'Cargo', binary: 'cargo', args: ['--version'], languages: ['rust'], classification: 'external-toolchain', note: 'Rust package & workspace manager.' },
+  { id: 'go', name: 'Go Toolchain', binary: 'go', args: ['version'], languages: ['go'], classification: 'external-toolchain', note: 'Required for Go native compilation and cross-compilation.' },
+  { id: 'javac', name: 'Java JDK (javac)', binary: 'javac', args: ['-version'], languages: ['java', 'kotlin', 'scala'], classification: 'external-toolchain', note: 'Required for JVM .class/.jar bytecode emission.' },
+  { id: 'kotlinc', name: 'Kotlin Compiler', binary: 'kotlinc', args: ['-version'], languages: ['kotlin'], classification: 'external-toolchain', note: 'Required for Kotlin JVM/Native compilation.' },
+  { id: 'dotnet', name: '.NET SDK', binary: 'dotnet', args: ['--version'], languages: ['csharp'], classification: 'external-toolchain', note: 'Required for C# IL assembly and Native AOT builds.' },
+  { id: 'clang', name: 'Clang / LLVM', binary: 'clang', args: ['--version'], languages: ['c', 'cpp'], classification: 'external-toolchain', note: 'Optional LLVM frontend and cross-target compiler.' },
+  { id: 'swift', name: 'Swift Toolchain', binary: 'swift', args: ['--version'], languages: ['swift'], classification: 'external-toolchain', note: 'Apple Xcode / Swift toolchain for macOS & iOS.' },
+  { id: 'dart', name: 'Dart SDK', binary: 'dart', args: ['--version'], languages: ['dart'], classification: 'external-toolchain', note: 'Required for Dart AOT, JS, and Flutter packaging.' },
+  { id: 'ruby', name: 'Ruby Runtime', binary: 'ruby', args: ['--version'], languages: ['ruby'], classification: 'external-toolchain', note: 'Required for CRuby execution and syntax checks.' },
+  { id: 'scalac', name: 'Scala Compiler', binary: 'scalac', args: ['-version'], languages: ['scala'], classification: 'external-toolchain', note: 'Required for Scala JVM bytecode compilation.' },
+  { id: 'elixir', name: 'Elixir / Mix', binary: 'elixir', args: ['--version'], languages: ['elixir'], classification: 'external-toolchain', note: 'BEAM VM compilation for Elixir.' },
+  { id: 'erl', name: 'Erlang / OTP', binary: 'erl', args: ['-eval', 'io:format("~s", [erlang:system_info(otp_release)]), halt().', '-noshell'], languages: ['erlang', 'elixir'], classification: 'external-toolchain', note: 'BEAM VM runtime for Erlang/OTP releases.' },
+  { id: 'lua', name: 'Lua VM', binary: 'lua', args: ['-v'], languages: ['lua'], classification: 'external-toolchain', note: 'Lua interpreter and bytecode verification.' },
+  { id: 'rscript', name: 'R Runtime', binary: 'Rscript', args: ['--version'], languages: ['r'], classification: 'external-toolchain', note: 'Required for R statistical runtime and packaging.' },
+  { id: 'wasmld', name: 'WASM Linker (wasm-ld)', binary: 'wasm-ld', args: ['--version'], languages: ['rust', 'c', 'cpp'], classification: 'optional-sdk', note: 'Links WebAssembly / WASI modules.' },
 ];

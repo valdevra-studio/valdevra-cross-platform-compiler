@@ -38,7 +38,7 @@ import type {
 import { countVuirNodes, optimizeVuir, validateVuir } from './vuir';
 import { computeLineDiff, formatUnifiedPatch } from './diff';
 import { evaluateReleaseGates, generateSbom } from './sbom';
-import { inferLanguageFromFileName } from './workspace';
+import { defaultTargetForLanguage, inferLanguageFromFileName } from './workspace';
 
 /**
  * Lightweight deterministic hex digest (FNV-1a 64-bit expanded to 64 hex chars)
@@ -78,8 +78,14 @@ function deriveOutputFile(fileName: string, languageId: string, targetId: string
   if (languageId === 'php') return `dist/${base}.php`;
   if (targetId === 'wasm32-wasi') return `dist/${base}.wasm`;
   if (targetId.startsWith('windows')) return `dist/${base}.exe`;
-  if (targetId.startsWith('android')) return `dist/${base}.apk`;
-  if (targetId.startsWith('ios')) return `dist/${base}.ipa`;
+  if (targetId.startsWith('android')) {
+    if (['c', 'cpp', 'rust'].includes(languageId)) return `dist/lib${base}.so`;
+    return `dist/${base}.apk`;
+  }
+  if (targetId.startsWith('ios')) {
+    if (['c', 'cpp', 'rust'].includes(languageId)) return `dist/lib${base}.a`;
+    return `dist/${base}.ipa`;
+  }
   if (languageId === 'java' || languageId === 'scala') return `dist/${base}.jar`;
   if (languageId === 'python') return `dist/${base}.pyc`;
   return `dist/${base}`;
@@ -189,6 +195,7 @@ export function compileSource(req: CompilationRequest): CompilationResult {
     inputBytes,
     outputBytes,
     sha256,
+    digestAlgorithm: 'fnv1a-256',
     signingStatus: target.os === 'ios' || target.os === 'macos' || target.os === 'android' ? 'required-for-distribution' : 'unsigned',
     status: compatibility.status,
     reproducible: true,
@@ -233,7 +240,7 @@ export function buildModuleGraph(
   const normalize = (from: string, spec: string): string => {
     if (!spec.startsWith('.')) return spec;
     const baseParts = from.includes('/') ? from.slice(0, from.lastIndexOf('/')).split('/').filter(Boolean) : [];
-    const relParts = spec.replace(/\.js$/, '').split('/');
+    const relParts = spec.replace(/\.(?:[mc]?js|[mc]?ts|tsx)$/, '').split('/');
     for (const part of relParts) {
       if (!part || part === '.') continue;
       if (part === '..') {
@@ -243,20 +250,43 @@ export function buildModuleGraph(
       }
     }
     const candidate = baseParts.join('/');
-    const found = fileNames.find(
-      (f) => f === candidate || f === `${candidate}.ts` || f === `${candidate}.js` || f === `${candidate}.css`
-    );
+    const candidates = [
+      candidate,
+      `${candidate}.ts`,
+      `${candidate}.tsx`,
+      `${candidate}.mts`,
+      `${candidate}.js`,
+      `${candidate}.mjs`,
+      `${candidate}.css`,
+      `${candidate}/index.ts`,
+      `${candidate}/index.tsx`,
+      `${candidate}/index.mts`,
+      `${candidate}/index.js`,
+      `${candidate}/index.mjs`,
+    ];
+    const found = candidates.find((c) => fileNames.includes(c));
     return found ?? candidate;
   };
 
   for (const file of files) {
     const specs: string[] = [];
-    const importRe = /import\s+(?:[\s\S]*?\s+from\s+)?['"]([^'"]+)['"]/g;
+    const importRe = /\bimport\s+(?!type\b)(?:[\s\S]*?\s+from\s+)?['"]([^'"]+)['"]/g;
+    const reExportRe = /\bexport\s+(?!type\b)(?:\*|\{[^}]*\})\s+from\s+['"]([^'"]+)['"]/g;
+    const cssImportRe = /@import\s+(?:url\(\s*)?['"]?([^'"\s;)]+)['"]?\s*\)?/gi;
     const htmlAssetRe = /(?:src|href)=["']([^"']+)["']/g;
     let m: RegExpExecArray | null;
-    while ((m = importRe.exec(file.content)) !== null) specs.push(m[1]);
-    if (file.fileName.endsWith('.html')) {
-      while ((m = htmlAssetRe.exec(file.content)) !== null) specs.push(m[1]);
+    if (file.fileName.endsWith('.html') || file.fileName.endsWith('.htm')) {
+      const htmlMasked = file.content.replace(/<!--[\s\S]*?-->/g, (seg) => seg.replace(/[^\n]/g, ' '));
+      while ((m = htmlAssetRe.exec(htmlMasked)) !== null) specs.push(m[1]);
+    } else if (file.fileName.endsWith('.css')) {
+      const cssMasked = file.content.replace(/\/\*[\s\S]*?\*\//g, (seg) => seg.replace(/[^\n]/g, ' '));
+      while ((m = cssImportRe.exec(cssMasked)) !== null) specs.push(m[1]);
+    } else {
+      const codeMasked = file.content
+        .replace(/\/\*[\s\S]*?\*\//g, (seg) => seg.replace(/[^\n]/g, ' '))
+        .replace(/(^|[^:])\/\/.*$/gm, '$1');
+      while ((m = importRe.exec(codeMasked)) !== null) specs.push(m[1]);
+      while ((m = reExportRe.exec(codeMasked)) !== null) specs.push(m[1]);
     }
 
     for (const spec of specs) {
@@ -414,6 +444,7 @@ export function createExportPlan(params: {
     inputBytes: 0,
     outputBytes: 0,
     sha256: digest,
+    digestAlgorithm: 'fnv1a-256',
     signingStatus: target.os === 'ios' || target.os === 'macos' || target.os === 'android' ? 'required-for-distribution' : 'unsigned',
     status: compatibility.status,
     reproducible: true,
@@ -444,10 +475,29 @@ export function createExportPlan(params: {
  */
 export function runCliCommand(
   rawInput: string,
-  context?: { toolchains?: ToolchainStatus[]; activeFileName?: string; activeSource?: string }
+  context?: {
+    toolchains?: ToolchainStatus[];
+    activeFileName?: string;
+    activeSource?: string;
+    dependencies?: string[];
+    bundleSummary?: {
+      ok: boolean;
+      entryFile: string;
+      files: number;
+      hashedJsFile: string;
+      hashedCssFile: string;
+      jsBytes: number;
+      cssBytes: number;
+      bundleBytes: number;
+      durationMs: number;
+      usedExports: string[];
+      unusedExports: string[];
+      cycles: string[][];
+    };
+  }
 ): CliCommandOutput {
   const input = rawInput.trim().replace(/^cpc\s+/, '');
-  const tokens = input.split(/\s+/).filter(Boolean);
+  const tokens = input.split(/\s+/).filter((t) => Boolean(t) && t !== '--json');
   const cmd = tokens[0] ?? 'help';
 
   const getFlag = (name: string): string | undefined => {
@@ -481,18 +531,22 @@ export function runCliCommand(
         '  targets                            List all supported OS & architecture targets',
         '  plugins                            List registered sandboxed plugins & adapters',
         '  compile --language <l> --target <t> Validate & compile source with VUIR output',
-        '  build   [--optimize]                Bundle Web starter modules with content hashes',
+        '  build   [--dir <d>] [--optimize] [--write] [--out <d>] Bundle Web modules & write assets',
         '  export  --target <t> [--language <l>] Generate cross-platform build plan',
         '  inspect --language <l>             Emit language backend & artifact summary',
         '  analyze [--language <l>]           Analyze LOC, symbols, VUIR nodes & diagnostics',
         '  diff    [--language <l>]           Show unified diff of source vs. output',
-        '  sbom                               Emit CycloneDX 1.5 SBOM summary',
+        '  sbom    [--dir <d>]                Emit CycloneDX 1.5 SBOM summary',
         '  audit                              Audit core dependency & supply-chain rules',
         '  doctor                             Audit core dependencies & host toolchains',
         '  toolchains                         Show probed external compiler availability',
         '  check                              Run compatibility check on active file',
-        '  init                               Print cpc.config.json starter template',
-        '  clean                              Clear build artifact cache summary',
+        '  init   [--name <n>]                Print cpc.config.json starter template',
+        '  create <name> [--language <l>] [--write] Generate or scaffold starter project',
+        '  dev                                Show development server workflow',
+        '  test                               Show test suite execution guidance',
+        '  deploy --target <t>                Validate deployment readiness checklist',
+        '  clean   [--out <d>] [--write]      Clear build cache or verified cpc output directory',
         '  version                            Print compiler and VUIR version',
       ],
     };
@@ -622,14 +676,25 @@ export function runCliCommand(
   }
 
   if (cmd === 'sbom') {
-    const langId = (getFlag('language') ?? 'typescript').toLowerCase();
-    const targetId = (getFlag('target') ?? 'web').toLowerCase();
+    const langId = (getFlag('language') ?? (context?.activeFileName ? inferLanguageFromFileName(context.activeFileName).languageId : 'typescript')).toLowerCase();
+    const targetId = (getFlag('target') ?? defaultTargetForLanguage(langId)).toLowerCase();
     const projectName = getFlag('name') ?? 'valdevra-workspace';
+    const discoveredDeps = context?.dependencies ?? (
+      context?.activeSource
+        ? compileSource({
+            source: context.activeSource,
+            fileName: context.activeFileName ?? `sample.${getLanguageById(langId)?.extensions[0]?.replace('.', '') ?? 'txt'}`,
+            languageId: langId,
+            targetId,
+            optimize: false,
+          }).vuir.dependencies
+        : []
+    );
     const sbom = generateSbom({
       projectName,
       languageId: langId,
       targetId,
-      dependencies: [],
+      dependencies: discoveredDeps,
       toolchains: context?.toolchains ?? [],
     });
     return {
@@ -679,6 +744,25 @@ export function runCliCommand(
 
   if (cmd === 'build') {
     const optimize = tokens.includes('--optimize');
+    const bs = context?.bundleSummary;
+    if (bs) {
+      return {
+        command: rawInput,
+        exitCode: bs.ok ? 0 : 1,
+        lines: [
+          `cpc build${optimize ? ' --optimize' : ''} (${bs.durationMs} ms)`,
+          `  Status:       ${bs.ok ? 'OK' : 'FAILED'}`,
+          `  Entry:        ${bs.entryFile}`,
+          `  Files:        ${bs.files} modules bundled`,
+          `  JS Asset:     ${bs.hashedJsFile} (${bs.jsBytes} B)`,
+          `  CSS Asset:    ${bs.hashedCssFile} (${bs.cssBytes} B)`,
+          `  HTML Bundle:  dist/bundle.html (${bs.bundleBytes} B)`,
+          `  Tree Shaking: ${bs.usedExports.length}/${bs.usedExports.length + bs.unusedExports.length} exports used (unused: ${bs.unusedExports.join(', ') || 'none'})`,
+          `  Cycles:       ${bs.cycles.length}`,
+        ],
+        json: bs,
+      };
+    }
     return {
       command: rawInput,
       exitCode: 0,
@@ -686,7 +770,7 @@ export function runCliCommand(
         `cpc build${optimize ? ' --optimize' : ''}`,
         '  Target: Web (Browser ES2022) — zero mandatory runtime dependencies',
         '  Pipeline: TypeScript/JS → CSS → HTML5 → Content-hashed assets → dist/bundle.html',
-        '  Run inside Workbench → Preview to execute and download the live compiled bundle.',
+        '  Run `npm run cpc -- build --optimize` or Workbench → Preview for live bundle metrics.',
       ],
     };
   }
@@ -696,7 +780,7 @@ export function runCliCommand(
       ? inferLanguageFromFileName(context.activeFileName)?.languageId ?? 'typescript'
       : 'typescript';
     const langId = (getFlag('language') ?? inferredLang).toLowerCase();
-    const targetId = (getFlag('target') ?? 'web').toLowerCase();
+    const targetId = (getFlag('target') ?? defaultTargetForLanguage(langId)).toLowerCase();
     const optimize = tokens.includes('--optimize');
     const source = context?.activeSource ?? `export function hello(name: string): string { return "hi " + name; }`;
     const fileName = context?.activeFileName ?? `sample.${getLanguageById(langId)?.extensions[0]?.replace('.', '') ?? 'txt'}`;
@@ -709,7 +793,7 @@ export function runCliCommand(
         `cpc ${cmd} --language ${langId} --target ${targetId}${optimize ? ' --optimize' : ''}`,
         `  Status:   ${result.ok ? 'OK' : 'FAILED'} (${result.compatibility.status}) in ${result.durationMs}ms`,
         `  Backend:  ${result.language.backend}`,
-        `  Output:   ${result.outputFile} (${result.manifest.outputBytes} bytes, digest ${result.manifest.sha256.slice(0, 12)})`,
+        `  Output:   ${result.outputFile} (${result.manifest.outputBytes} bytes, ${result.manifest.digestAlgorithm} ${result.manifest.sha256.slice(0, 12)})`,
         `  VUIR:     v${result.vuir.vuirVersion}, ${result.vuir.metadata.nodeCount} nodes`,
         ...result.diagnostics.slice(0, 6).map((d) => `  [${d.severity.toUpperCase()}] ${d.code}: ${d.message}`),
       ],
@@ -722,12 +806,14 @@ export function runCliCommand(
       ? inferLanguageFromFileName(context.activeFileName)?.languageId ?? 'typescript'
       : 'typescript';
     const langId = (getFlag('language') ?? inferredLang).toLowerCase();
-    const targetId = (getFlag('target') ?? 'web').toLowerCase();
+    const targetId = (getFlag('target') ?? defaultTargetForLanguage(langId)).toLowerCase();
     const optimize = !tokens.includes('--no-optimize');
     const source =
       context?.activeSource ??
       'export interface Demo { x: number; }\nexport const value = 128 + 256;\n';
-    const fileName = context?.activeFileName ?? 'src/app.ts';
+    const fileName =
+      context?.activeFileName ??
+      `sample.${getLanguageById(langId)?.extensions[0]?.replace('.', '') ?? 'txt'}`;
     const result = compileSource({ source, fileName, languageId: langId, targetId, optimize });
     const diff = computeLineDiff(source, result.outputCode);
     const patch = formatUnifiedPatch(fileName, result.outputFile, diff);
@@ -827,12 +913,108 @@ export function runCliCommand(
     };
   }
 
+  if (cmd === 'create') {
+    const rawName = tokens[1] && !tokens[1].startsWith('--') ? tokens[1] : (getFlag('name') ?? 'valdevra-project');
+    const safeName = rawName.replace(/[^A-Za-z0-9._-]/g, '-');
+    const langId = (getFlag('language') ?? 'typescript').toLowerCase();
+    const lang = getLanguageById(langId);
+    if (!lang) {
+      return { command: rawInput, exitCode: 1, lines: [`Unknown language "${langId}". Run "cpc languages".`] };
+    }
+    const targetId = (getFlag('target') ?? defaultTargetForLanguage(lang.id)).toLowerCase();
+    const entryExt = lang.extensions[0]?.replace(/^\./, '') ?? 'txt';
+    const blueprint = {
+      name: safeName,
+      language: lang.id,
+      target: targetId,
+      entry: `src/main.${entryExt}`,
+      config: 'cpc.config.json',
+      files: ['cpc.config.json', `src/main.${entryExt}`],
+      dryRun: true,
+    };
+    return {
+      command: rawInput,
+      exitCode: 0,
+      lines: [
+        `cpc create ${safeName} (--language ${lang.id} --target ${targetId})`,
+        '  Dry-run blueprint (no filesystem changes performed automatically):',
+        `  - ${safeName}/cpc.config.json`,
+        `  - ${safeName}/src/main.${entryExt}`,
+        `  Next: run "cpc init --name ${safeName}" to print the project config.`,
+      ],
+      json: blueprint,
+    };
+  }
+
+  if (cmd === 'dev') {
+    return {
+      command: rawInput,
+      exitCode: 0,
+      lines: [
+        'cpc dev — Development workflow',
+        '  Start the Studio & API server with: npm run dev (http://0.0.0.0:3000)',
+        '  Endpoints: GET /api/toolchains · GET /api/doctor · POST /api/compile-native',
+        '  Web changes compile live inside the Workbench preview sandbox.',
+      ],
+      json: { command: 'npm run dev', port: 3000, host: '0.0.0.0' },
+    };
+  }
+
+  if (cmd === 'test') {
+    return {
+      command: rawInput,
+      exitCode: 0,
+      lines: [
+        'cpc test — Core verification suites',
+        '  Run automated unit tests with: npm test',
+        '  Suites: compiler, bundler, sbom, workspace, diff (node:test via tsx)',
+      ],
+      json: {
+        command: 'npm test',
+        suites: ['compiler.test.ts', 'bundler.test.ts', 'sbom.test.ts', 'workspace.test.ts', 'diff.test.ts'],
+      },
+    };
+  }
+
+  if (cmd === 'deploy') {
+    const targetId = (getFlag('target') ?? 'web').toLowerCase();
+    const langId = (getFlag('language') ?? (targetId === 'web' ? 'typescript' : targetId === 'ios-arm64' ? 'swift' : targetId === 'android-arm64' ? 'kotlin' : 'c')).toLowerCase();
+    const profile = (getFlag('profile') ?? (targetId === 'web' ? 'web-app' : targetId.includes('ios') || targetId.includes('android') ? 'mobile-app' : 'native-cli')) as AppProfile;
+    const plan = createExportPlan({
+      projectName: getFlag('name') ?? 'valdevra-app',
+      languageId: langId,
+      targetId,
+      profile,
+      availableToolchains: context?.toolchains,
+    });
+    const gates = evaluateReleaseGates(plan, context?.toolchains ?? []);
+    const failed = gates.filter((g) => g.status === 'fail');
+    const warns = gates.filter((g) => g.status === 'warn');
+    return {
+      command: rawInput,
+      exitCode: failed.length > 0 ? 1 : 0,
+      lines: [
+        `cpc deploy --language ${langId} --target ${targetId} --profile ${profile} (preflight)`,
+        `  Readiness: ${failed.length > 0 ? 'BLOCKED' : warns.length > 0 ? 'REQUIRES PREREQUISITES' : 'READY'}`,
+        ...gates.map((g) => `  [${g.status.toUpperCase()}] ${g.name} — ${g.detail}`),
+        '  Note: Valdevra does not silently deploy or sign artifacts without explicit credentials.',
+      ],
+      json: {
+        preflightOnly: true,
+        ready: failed.length === 0 && warns.length === 0,
+        blocked: failed.length > 0,
+        plan,
+        gates,
+      },
+    };
+  }
+
   if (cmd === 'analyze') {
     const inferredLang = context?.activeFileName
       ? inferLanguageFromFileName(context.activeFileName)?.languageId ?? 'typescript'
       : 'typescript';
     const langId = (getFlag('language') ?? inferredLang).toLowerCase();
-    const targetId = (getFlag('target') ?? 'web').toLowerCase();
+    const targetId = (getFlag('target') ?? defaultTargetForLanguage(langId)).toLowerCase();
     const fileName =
       context?.activeFileName ??
       `sample.${getLanguageById(langId)?.extensions[0]?.replace('.', '') ?? 'txt'}`;
@@ -844,7 +1026,15 @@ export function runCliCommand(
     const blankLines = rawLines.filter((l) => l.trim().length === 0).length;
     const commentLines = rawLines.filter((l) => {
       const t = l.trim();
-      return t.startsWith('//') || t.startsWith('/*') || t.startsWith('*') || t.startsWith('#') || t.startsWith('<!--');
+      return (
+        t.startsWith('//') ||
+        t.startsWith('/*') ||
+        t.startsWith('*') ||
+        t.startsWith('#') ||
+        t.startsWith('<!--') ||
+        (langId === 'erlang' && t.startsWith('%')) ||
+        (langId === 'lua' && t.startsWith('--'))
+      );
     }).length;
     const codeLines = Math.max(0, rawLines.length - blankLines - commentLines);
     const kindCounts: Record<string, number> = {};
