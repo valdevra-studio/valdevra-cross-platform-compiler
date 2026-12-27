@@ -5,11 +5,12 @@
  */
 
 import { execFileSync, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { bundleWebProject } from '../src/core/bundler';
-import { runCliCommand } from '../src/core/pipeline';
-import { TOOLCHAIN_SPECS } from '../src/core/registry';
+import { deterministicDigest, runCliCommand } from '../src/core/pipeline';
+import { COMPILER_VERSION, TOOLCHAIN_SPECS } from '../src/core/registry';
 import { SAMPLE_FILES } from '../src/core/samples';
 import { createStarterContent, inferLanguageFromFileName } from '../src/core/workspace';
 import type { ToolchainStatus } from '../src/core/types';
@@ -17,6 +18,45 @@ import type { ToolchainStatus } from '../src/core/types';
 process.stdout.on('error', (err: NodeJS.ErrnoException) => {
   if (err.code === 'EPIPE') process.exit(0);
 });
+
+function sha256Hex(data: string | Buffer): string {
+  return createHash('sha256').update(data).digest('hex');
+}
+
+function assertNoSymlinkAncestors(rootDir: string, targetPath: string, label: string): void {
+  const rel = path.relative(rootDir, targetPath);
+  if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) {
+    throw new Error(`Unsafe path outside root: ${label}`);
+  }
+  const parts = rel.split(path.sep).filter(Boolean);
+  let current = rootDir;
+  for (let i = 0; i < parts.length; i++) {
+    current = path.join(current, parts[i]);
+    if (fs.existsSync(current)) {
+      const st = fs.lstatSync(current);
+      if (st.isSymbolicLink()) {
+        throw new Error(`Refusing symlink path segment in ${label}: ${parts.slice(0, i + 1).join('/')}`);
+      }
+      if (i < parts.length - 1 && !st.isDirectory()) {
+        throw new Error(`Expected directory for path segment in ${label}: ${parts.slice(0, i + 1).join('/')}`);
+      }
+    }
+  }
+}
+
+function readGitRevision(dir: string): string | null {
+  try {
+    const rev = execFileSync('git', ['rev-parse', '--short', 'HEAD'], {
+      cwd: dir,
+      encoding: 'utf8',
+      timeout: 1500,
+      stdio: ['ignore', 'pipe', 'ignore'],
+    }).trim();
+    return /^[a-f0-9]{4,40}$/i.test(rev) ? rev : null;
+  } catch {
+    return null;
+  }
+}
 
 function probeLocalToolchains(): ToolchainStatus[] {
   const localBinDir = path.join(process.cwd(), 'node_modules', '.bin');
@@ -147,6 +187,11 @@ let localConfig: CpcConfig = {};
 const configPath = path.resolve(process.cwd(), 'cpc.config.json');
 if (fs.existsSync(configPath)) {
   try {
+    const cfgStat = fs.lstatSync(configPath);
+    if (!cfgStat.isFile() || cfgStat.isSymbolicLink()) {
+      console.error('Refusing cpc.config.json: must be a regular non-symlink file.');
+      process.exit(1);
+    }
     const rawConfig = JSON.parse(fs.readFileSync(configPath, 'utf8')) as unknown;
     if (rawConfig && typeof rawConfig === 'object' && !Array.isArray(rawConfig)) {
       const cfg = rawConfig as Record<string, unknown>;
@@ -186,14 +231,24 @@ const collectWebFilesFromDir = (dirArg: string): {
     console.error(`Refusing to read outside workspace root: "${dirArg}".`);
     process.exit(1);
   }
-  if (!fs.existsSync(projectDir) || !fs.statSync(projectDir).isDirectory()) {
+  if (!fs.existsSync(projectDir)) {
     console.error(`Project directory not found: "${dirArg}".`);
+    process.exit(1);
+  }
+  const projectStat = fs.lstatSync(projectDir);
+  if (!projectStat.isDirectory() || projectStat.isSymbolicLink()) {
+    console.error(`Refusing project directory "${dirArg}": must be a regular non-symlink directory.`);
     process.exit(1);
   }
   const config: { name?: string; entry?: string; optimize?: boolean } = {};
   const dirCfgPath = path.join(projectDir, 'cpc.config.json');
   if (fs.existsSync(dirCfgPath)) {
     try {
+      const dirCfgStat = fs.lstatSync(dirCfgPath);
+      if (!dirCfgStat.isFile() || dirCfgStat.isSymbolicLink()) {
+        console.error(`Refusing cpc.config.json in "${dirArg}": must be a regular non-symlink file.`);
+        process.exit(1);
+      }
       const dc = JSON.parse(fs.readFileSync(dirCfgPath, 'utf8')) as Record<string, unknown>;
       if (typeof dc.entry === 'string') config.entry = dc.entry.replace(/\\/g, '/').replace(/^\/+/, '');
       if (typeof dc.optimize === 'boolean') config.optimize = dc.optimize;
@@ -220,7 +275,7 @@ const collectWebFilesFromDir = (dirArg: string): {
         const rel = path.relative(projectDir, full).replace(/\\/g, '/');
         const inferred = inferLanguageFromFileName(rel);
         if (!WEB_LANGS.has(inferred.languageId)) continue;
-        if (!/\.(ts|tsx|mts|js|mjs|html|htm|css|json)$/i.test(rel)) continue;
+        if (!/\.(ts|tsx|mts|cts|js|mjs|cjs|html|htm|css|json)$/i.test(rel)) continue;
         files.push({
           id: `dir-${files.length + 1}`,
           fileName: rel,
@@ -239,6 +294,7 @@ const collectWebFilesFromDir = (dirArg: string): {
 };
 
 let bundleSummary: Parameters<typeof runCliCommand>[1] extends infer C ? (C extends { bundleSummary?: infer B } ? B : undefined) : undefined;
+let verifySummary: Parameters<typeof runCliCommand>[1] extends infer C ? (C extends { verifySummary?: infer V } ? V : undefined) : undefined;
 let sbomDependencies: string[] | undefined;
 let writtenFiles: string[] = [];
 if (primaryCmd === 'sbom') {
@@ -279,6 +335,7 @@ if (primaryCmd === 'build') {
     files: res.graph.files.length,
     hashedJsFile: res.hashedJsFile,
     hashedCssFile: res.hashedCssFile,
+    sourceMapFile: res.hashedSourceMapFile,
     jsBytes: res.stats.jsBytes,
     cssBytes: res.stats.cssBytes,
     bundleBytes: res.stats.bundleBytes,
@@ -296,29 +353,70 @@ if (primaryCmd === 'build') {
       console.error(`Refusing to write outside project root: "${outArg}".`);
       process.exit(1);
     }
+    if (fs.existsSync(outDir)) {
+      const outStat = fs.lstatSync(outDir);
+      if (!outStat.isDirectory() || outStat.isSymbolicLink()) {
+        console.error(`Refusing to write into non-directory or symlink: "${outArg}".`);
+        process.exit(1);
+      }
+    }
     const writeSafe = (relToDist: string, data: string) => {
       const targetPath = path.resolve(outDir, relToDist);
       if (!targetPath.startsWith(outDir + path.sep)) {
         throw new Error(`Unsafe output path: ${relToDist}`);
       }
+      assertNoSymlinkAncestors(outDir, targetPath, relToDist);
       fs.mkdirSync(path.dirname(targetPath), { recursive: true });
       fs.writeFileSync(targetPath, data, 'utf8');
       writtenFiles.push(path.relative(cwd, targetPath).replace(/\\/g, '/'));
     };
     const jsRel = res.hashedJsFile.replace(/^dist\//, '');
     const cssRel = res.hashedCssFile.replace(/^dist\//, '');
-    writeSafe(jsRel, res.bundledJs);
-    writeSafe(cssRel, res.bundledCss);
-    writeSafe('bundle.html', res.bundleHtml);
+    const mapRel = res.hashedSourceMapFile.replace(/^dist\//, '');
+    const buildId = `bld-${deterministicDigest(`${jsRel}|${cssRel}|${optimize}`).slice(0, 10)}`;
+    const jsWithMapComment = `${res.bundledJs}\n//# sourceMappingURL=${path.basename(mapRel)}\n`;
+    const emittedEntries: Array<[string, string]> = [
+      [jsRel, jsWithMapComment],
+      [mapRel, res.sourceMapJson],
+      [cssRel, res.bundledCss],
+      ['bundle.html', res.bundleHtml],
+    ];
+    const checksums: Record<string, string> = {};
+    const artifactSizes: Record<string, number> = {};
+    let totalOutputBytes = 0;
+    for (const [rel, payload] of emittedEntries) {
+      writeSafe(rel, payload);
+      checksums[rel] = sha256Hex(payload);
+      const size = Buffer.byteLength(payload, 'utf8');
+      artifactSizes[rel] = size;
+      totalOutputBytes += size;
+    }
+    const sourceRevision = readGitRevision(cwd);
     writeSafe(
       'manifest.json',
       JSON.stringify(
         {
+          manifestVersion: '1.0.0',
+          buildId,
+          compilerVersion: COMPILER_VERSION,
           project: localConfig.name ?? 'valdevra-web-starter',
+          sourceRevision,
+          targetId: 'web',
+          targetOs: 'web',
+          targetArch: 'js',
+          abi: 'Browser ES2022',
+          runtimeRequirement: 'Modern Browser (ES2022)',
           entryFile: res.entryFile,
           optimize,
           hashedJsFile: jsRel,
           hashedCssFile: cssRel,
+          sourceMapFile: mapRel,
+          totalOutputBytes,
+          checksumAlgorithm: 'sha256',
+          checksums,
+          artifactSizes,
+          signingStatus: 'unsigned',
+          reproducible: true,
           assets: res.assets,
           treeShaking: res.treeShaking,
           digestAlgorithm: 'fnv1a-256',
@@ -327,6 +425,161 @@ if (primaryCmd === 'build') {
         2
       )
     );
+  }
+}
+
+if (primaryCmd === 'verify') {
+  const outArg = getCliFlag('out') ?? 'dist';
+  const outDir = path.resolve(cwd, outArg);
+  if (!outDir.startsWith(cwd + path.sep)) {
+    console.error(`Refusing to verify outside workspace root: "${outArg}".`);
+    process.exit(1);
+  }
+  const relOut = path.relative(cwd, outDir).replace(/\\/g, '/');
+  if (!fs.existsSync(outDir)) {
+    verifySummary = {
+      ok: false,
+      outDir: relOut,
+      manifestVersion: 'unknown',
+      buildId: 'none',
+      algorithm: 'sha256',
+      checked: 0,
+      passed: 0,
+      failed: 1,
+      results: [{ file: 'manifest.json', status: 'missing', expectedSha256: '', reason: `Output directory not found: ${relOut}` }],
+    };
+  } else {
+    const outStat = fs.lstatSync(outDir);
+    if (!outStat.isDirectory() || outStat.isSymbolicLink()) {
+      console.error(`Refusing to verify non-directory or symlink: "${outArg}".`);
+      process.exit(1);
+    }
+    const manifestPath = path.join(outDir, 'manifest.json');
+    if (!fs.existsSync(manifestPath)) {
+      verifySummary = {
+        ok: false,
+        outDir: relOut,
+        manifestVersion: 'unknown',
+        buildId: 'none',
+        algorithm: 'sha256',
+        checked: 0,
+        passed: 0,
+        failed: 1,
+        results: [{ file: 'manifest.json', status: 'missing', expectedSha256: '', reason: 'Missing manifest.json' }],
+      };
+    } else if (fs.lstatSync(manifestPath).isSymbolicLink()) {
+      verifySummary = {
+        ok: false,
+        outDir: relOut,
+        manifestVersion: 'unknown',
+        buildId: 'none',
+        algorithm: 'sha256',
+        checked: 0,
+        passed: 0,
+        failed: 1,
+        results: [{ file: 'manifest.json', status: 'unsafe', expectedSha256: '', reason: 'Refusing symlink manifest.json' }],
+      };
+    } else {
+      let manifest: Record<string, unknown> | null = null;
+      try {
+        manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as Record<string, unknown>;
+      } catch (err) {
+        verifySummary = {
+          ok: false,
+          outDir: relOut,
+          manifestVersion: 'unknown',
+          buildId: 'none',
+          algorithm: 'sha256',
+          checked: 0,
+          passed: 0,
+          failed: 1,
+          results: [{ file: 'manifest.json', status: 'mismatch', expectedSha256: '', reason: `Invalid JSON: ${err instanceof Error ? err.message : String(err)}` }],
+        };
+      }
+      if (manifest) {
+        const checksums =
+          manifest.checksums && typeof manifest.checksums === 'object' && !Array.isArray(manifest.checksums)
+            ? (manifest.checksums as Record<string, unknown>)
+            : null;
+        const sizes =
+          manifest.artifactSizes && typeof manifest.artifactSizes === 'object' && !Array.isArray(manifest.artifactSizes)
+            ? (manifest.artifactSizes as Record<string, unknown>)
+            : {};
+        const algorithm = typeof manifest.checksumAlgorithm === 'string' ? manifest.checksumAlgorithm : 'sha256';
+        const results: Array<{
+          file: string;
+          status: 'ok' | 'missing' | 'mismatch' | 'unsafe';
+          expectedSha256: string;
+          actualSha256?: string;
+          expectedBytes?: number;
+          actualBytes?: number;
+          reason?: string;
+        }> = [];
+        if (!checksums || Object.keys(checksums).length === 0) {
+          results.push({
+            file: 'manifest.json',
+            status: 'mismatch',
+            expectedSha256: '',
+            reason: 'Manifest has no host SHA-256 checksums. Re-run `cpc build --write`.',
+          });
+        } else if (algorithm !== 'sha256') {
+          results.push({
+            file: 'manifest.json',
+            status: 'mismatch',
+            expectedSha256: '',
+            reason: `Unsupported checksumAlgorithm "${algorithm}". Expected "sha256".`,
+          });
+        } else {
+          for (const [relFile, expectedRaw] of Object.entries(checksums)) {
+            const expectedSha = typeof expectedRaw === 'string' ? expectedRaw : '';
+            const expectedBytes = typeof sizes[relFile] === 'number' ? (sizes[relFile] as number) : undefined;
+            const resolved = path.resolve(outDir, relFile);
+            if (!resolved.startsWith(outDir + path.sep)) {
+              results.push({ file: relFile, status: 'unsafe', expectedSha256: expectedSha, expectedBytes, reason: 'Path escapes output directory' });
+              continue;
+            }
+            try {
+              assertNoSymlinkAncestors(outDir, resolved, relFile);
+            } catch (err) {
+              results.push({ file: relFile, status: 'unsafe', expectedSha256: expectedSha, expectedBytes, reason: err instanceof Error ? err.message : String(err) });
+              continue;
+            }
+            if (!fs.existsSync(resolved)) {
+              results.push({ file: relFile, status: 'missing', expectedSha256: expectedSha, expectedBytes, reason: 'Artifact file missing' });
+              continue;
+            }
+            const st = fs.lstatSync(resolved);
+            if (!st.isFile() || st.isSymbolicLink()) {
+              results.push({ file: relFile, status: 'unsafe', expectedSha256: expectedSha, expectedBytes, reason: 'Artifact is not a regular non-symlink file' });
+              continue;
+            }
+            const data = fs.readFileSync(resolved);
+            const actualSha = sha256Hex(data);
+            const actualBytes = data.byteLength;
+            if (actualSha !== expectedSha) {
+              results.push({ file: relFile, status: 'mismatch', expectedSha256: expectedSha, actualSha256: actualSha, expectedBytes, actualBytes, reason: 'SHA-256 digest mismatch' });
+            } else if (expectedBytes !== undefined && actualBytes !== expectedBytes) {
+              results.push({ file: relFile, status: 'mismatch', expectedSha256: expectedSha, actualSha256: actualSha, expectedBytes, actualBytes, reason: 'Byte size mismatch' });
+            } else {
+              results.push({ file: relFile, status: 'ok', expectedSha256: expectedSha, actualSha256: actualSha, expectedBytes, actualBytes });
+            }
+          }
+        }
+        const passed = results.filter((r) => r.status === 'ok').length;
+        const failed = results.length - passed;
+        verifySummary = {
+          ok: failed === 0 && results.length > 0,
+          outDir: relOut,
+          manifestVersion: typeof manifest.manifestVersion === 'string' ? manifest.manifestVersion : 'unknown',
+          buildId: typeof manifest.buildId === 'string' ? manifest.buildId : 'unknown',
+          algorithm,
+          checked: results.length,
+          passed,
+          failed,
+          results,
+        };
+      }
+    }
   }
 }
 
@@ -352,7 +605,10 @@ if (primaryCmd === 'clean' && filteredArgs.includes('--write')) {
     if (fs.existsSync(manifestPath)) {
       try {
         const m = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as Record<string, unknown>;
-        isCpcOut = m.digestAlgorithm === 'fnv1a-256' && Array.isArray(m.assets);
+        isCpcOut =
+          (m.digestAlgorithm === 'fnv1a-256' ||
+            (m.manifestVersion === '1.0.0' && m.checksumAlgorithm === 'sha256')) &&
+          Array.isArray(m.assets);
       } catch {
         isCpcOut = false;
       }
@@ -372,6 +628,7 @@ const result = runCliCommand(filteredArgs.join(' ') || 'help', {
   toolchains: needsProbe ? probeLocalToolchains() : undefined,
   dependencies: sbomDependencies,
   bundleSummary,
+  verifySummary,
 });
 
 if (primaryCmd === 'create' && filteredArgs.includes('--write') && result.exitCode === 0 && result.json && typeof result.json === 'object') {
@@ -401,6 +658,7 @@ if (primaryCmd === 'create' && filteredArgs.includes('--write') && result.exitCo
   const writeCreateFile = (rel: string, data: string) => {
     const dest = path.resolve(targetDir, rel);
     if (!dest.startsWith(targetDir + path.sep)) throw new Error(`Unsafe scaffold path: ${rel}`);
+    assertNoSymlinkAncestors(targetDir, dest, rel);
     fs.mkdirSync(path.dirname(dest), { recursive: true });
     fs.writeFileSync(dest, data, 'utf8');
     writtenFiles.push(path.relative(cwd, dest).replace(/\\/g, '/'));

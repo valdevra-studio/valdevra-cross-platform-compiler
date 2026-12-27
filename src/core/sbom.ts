@@ -5,7 +5,7 @@
  */
 
 import { COMPILER_VERSION, getLanguageById } from './registry';
-import { deterministicDigest } from './pipeline';
+import { deterministicDigest } from './digest';
 import type { ExportPlan, ToolchainStatus } from './types';
 
 export interface SbomComponent {

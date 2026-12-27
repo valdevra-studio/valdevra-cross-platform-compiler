@@ -4,7 +4,9 @@
  */
 
 import {
+  BACKENDS,
   COMPILER_VERSION,
+  INTEROP_CONTRACTS,
   LANGUAGES,
   PLUGINS,
   PROGRAMMING_LANGUAGES,
@@ -31,36 +33,19 @@ import type {
   Diagnostic,
   ExportPlan,
   ExportPlanStep,
+  LanguageDefinition,
   ModuleGraph,
   ModuleGraphEdge,
+  TargetDefinition,
   ToolchainStatus,
 } from './types';
 import { countVuirNodes, optimizeVuir, validateVuir } from './vuir';
 import { computeLineDiff, formatUnifiedPatch } from './diff';
+import { deterministicDigest } from './digest';
 import { evaluateReleaseGates, generateSbom } from './sbom';
 import { defaultTargetForLanguage, inferLanguageFromFileName } from './workspace';
 
-/**
- * Lightweight deterministic hex digest (FNV-1a 64-bit expanded to 64 hex chars)
- * so manifest generation works synchronously in both browser and Node.js with
- * zero third-party dependencies. Server builds also compute real SHA-256 via node:crypto.
- */
-export function deterministicDigest(input: string): string {
-  const seeds = [
-    0x811c9dc5, 0x9e3779b9, 0x85ebca6b, 0xc2b2ae35,
-    0x27d4eb2f, 0x165667b1, 0xd3a2646c, 0xfd7046c5,
-  ];
-  return seeds
-    .map((seed, idx) => {
-      let h = seed >>> 0;
-      for (let i = 0; i < input.length; i++) {
-        h ^= input.charCodeAt(i) + idx * 17;
-        h = Math.imul(h, 0x01000193) >>> 0;
-      }
-      return h.toString(16).padStart(8, '0');
-    })
-    .join('');
-}
+export { deterministicDigest };
 
 function byteLength(text: string): number {
   if (typeof TextEncoder !== 'undefined') {
@@ -91,12 +76,208 @@ function deriveOutputFile(fileName: string, languageId: string, targetId: string
   return `dist/${base}`;
 }
 
+export interface CompilationCache {
+  compile(req: CompilationRequest): { result: CompilationResult; cacheHit: boolean };
+  invalidate(fileName: string): number;
+  clear(): void;
+  stats(): { hits: number; misses: number; entries: number };
+}
+
+/**
+ * Dependency-aware in-memory compilation cache for incremental builds.
+ * Keys on file path, language, target, profile, optimization flag, and source digest.
+ */
+export function createCompilationCache(maxEntries = 128): CompilationCache {
+  const limit = Math.max(1, Math.floor(maxEntries));
+  const entries = new Map<string, { fileName: string; result: CompilationResult }>();
+  let hits = 0;
+  let misses = 0;
+
+  return {
+    compile(req: CompilationRequest) {
+      const digest = deterministicDigest(req.source);
+      const key = `${req.fileName}|${req.languageId}|${req.targetId}|${req.optimize}|${req.profile ?? ''}|${req.projectName ?? ''}|${digest}`;
+      const existing = entries.get(key);
+      if (existing) {
+        hits += 1;
+        // Refresh recency for simple LRU eviction
+        entries.delete(key);
+        entries.set(key, existing);
+        return { result: existing.result, cacheHit: true };
+      }
+      misses += 1;
+      const result = compileSource(req);
+      if (entries.size >= limit) {
+        const oldestKey = entries.keys().next().value;
+        if (oldestKey !== undefined) entries.delete(oldestKey);
+      }
+      entries.set(key, { fileName: req.fileName, result });
+      return { result, cacheHit: false };
+    },
+    invalidate(fileName: string) {
+      let removed = 0;
+      for (const [key, entry] of entries) {
+        if (entry.fileName === fileName) {
+          entries.delete(key);
+          removed += 1;
+        }
+      }
+      return removed;
+    },
+    clear() {
+      entries.clear();
+      hits = 0;
+      misses = 0;
+    },
+    stats() {
+      return { hits, misses, entries: entries.size };
+    },
+  };
+}
+
 export function compileSource(req: CompilationRequest): CompilationResult {
   const start = typeof performance !== 'undefined' ? performance.now() : Date.now();
-  const language = getLanguageById(req.languageId) ?? LANGUAGES[0];
-  const target = getTargetById(req.targetId) ?? TARGETS[0];
-  const compatibility = getCompatibility(language.id, target.os);
+  const knownLanguage = getLanguageById(req.languageId);
+  const knownTarget = getTargetById(req.targetId);
   const inputBytes = byteLength(req.source);
+
+  if (!knownLanguage || !knownTarget) {
+    const diagnostics: Diagnostic[] = [];
+    if (!knownLanguage) {
+      diagnostics.push({
+        code: 'LANG-001',
+        severity: 'error',
+        category: 'compatibility',
+        message: `Unknown language "${req.languageId}". Refusing silent fallback.`,
+        suggestion: `Valid language IDs include: ${LANGUAGES.map((l) => l.id).join(', ')}.`,
+      });
+    }
+    if (!knownTarget) {
+      diagnostics.push({
+        code: 'TGT-003',
+        severity: 'error',
+        category: 'compatibility',
+        message: `Unknown target "${req.targetId}". Refusing silent fallback.`,
+        suggestion: `Valid target IDs are: ${TARGETS.map((t) => t.id).join(', ')}.`,
+      });
+    }
+    const language: LanguageDefinition = knownLanguage ?? {
+      id: req.languageId,
+      name: req.languageId,
+      index: -1,
+      versions: ['unknown'],
+      extensions: [],
+      executionModel: 'Unsupported',
+      strategy: 'adapter',
+      backend: 'None',
+      runtime: 'None',
+      toolchain: 'None',
+      outputArtifacts: [],
+      primaryStatus: 'Unsupported',
+      debugSupport: 'None',
+      packageManager: 'None',
+      limitations: [`Unknown language "${req.languageId}".`],
+      semanticGuarantees: [],
+      isWebFrontendOnly: false,
+    };
+    const target: TargetDefinition = knownTarget ?? {
+      id: req.targetId,
+      os: 'web',
+      arch: 'unknown',
+      label: req.targetId,
+      abi: 'Unknown',
+      artifacts: [],
+      requiredSdks: [],
+      description: `Unknown target "${req.targetId}".`,
+    };
+    const compatibility = {
+      languageId: req.languageId,
+      os: target.os,
+      status: 'Unsupported' as const,
+      arch: [],
+      abi: 'Unknown',
+      backend: 'None',
+      runtime: 'None',
+      requiredSdk: 'None',
+      requiredToolchain: 'None',
+      artifactFormat: 'None',
+      reason: diagnostics.map((d) => d.message).join(' '),
+    };
+    const sha256 = deterministicDigest(`${req.languageId}|${req.targetId}|${req.optimize}|${req.source}`);
+    const buildId = `bld-${sha256.slice(0, 10)}`;
+    const manifest: ArtifactManifest = {
+      manifestVersion: '1.0.0',
+      projectName: req.projectName ?? 'valdevra-workspace',
+      buildId,
+      compilerVersion: COMPILER_VERSION,
+      timestamp: new Date().toISOString(),
+      language: req.languageId,
+      languageVersion: language.versions[0] ?? 'unknown',
+      backend: 'None',
+      toolchain: 'None',
+      targetId: req.targetId,
+      targetOs: target.os,
+      targetArch: target.arch,
+      abi: 'Unknown',
+      profile: req.profile ?? 'native-cli',
+      runtimeRequirement: 'None',
+      sdkRequirement: 'None',
+      artifactFormat: 'None',
+      outputFile: '',
+      optimized: req.optimize,
+      inputBytes,
+      outputBytes: 0,
+      sha256,
+      digestAlgorithm: 'fnv1a-256',
+      signingStatus: 'unsigned',
+      status: 'Unsupported',
+      reproducible: true,
+      dependencies: [],
+    };
+    return {
+      ok: false,
+      durationMs: Math.max(0.1, Number(((typeof performance !== 'undefined' ? performance.now() : Date.now()) - start).toFixed(2))),
+      language,
+      target,
+      compatibility,
+      outputCode: '',
+      outputFile: '',
+      vuir: {
+        vuirVersion: '1.0.0',
+        sourceFile: req.fileName,
+        language: req.languageId,
+        languageVersion: language.versions[0] ?? 'unknown',
+        target: req.targetId,
+        strategy: 'adapter',
+        backend: 'None',
+        dependencies: [],
+        exports: [],
+        nodes: [],
+        metadata: {
+          preserveSemantics: true,
+          loweringNote: 'Compilation rejected before lowering due to unknown language or target.',
+          nodeCount: 0,
+          optimizedPasses: [],
+        },
+      },
+      diagnostics,
+      manifest,
+      optimizationReport: {
+        applied: false,
+        passes: [],
+        inputBytes,
+        outputBytes: 0,
+        nodesBefore: 0,
+        nodesAfter: 0,
+        deadCodeRemoved: 0,
+        constantsFolded: 0,
+      },
+    };
+  }
+
+  const language = knownLanguage;
+  const target = knownTarget;
+  const compatibility = getCompatibility(language.id, target.os);
 
   let frontend;
   switch (language.id) {
@@ -344,8 +525,105 @@ export function createExportPlan(params: {
   profile: AppProfile;
   availableToolchains?: ToolchainStatus[];
 }): ExportPlan {
-  const language = getLanguageById(params.languageId) ?? LANGUAGES[0];
-  const target = getTargetById(params.targetId) ?? TARGETS[0];
+  const knownLanguage = getLanguageById(params.languageId);
+  const knownTarget = getTargetById(params.targetId);
+  if (!knownLanguage || !knownTarget) {
+    const warnings: Diagnostic[] = [];
+    if (!knownLanguage) {
+      warnings.push({
+        code: 'LANG-001',
+        severity: 'error',
+        category: 'compatibility',
+        message: `Unknown language "${params.languageId}". Export rejected without silent fallback.`,
+        suggestion: `Valid language IDs include: ${LANGUAGES.map((l) => l.id).join(', ')}.`,
+      });
+    }
+    if (!knownTarget) {
+      warnings.push({
+        code: 'TGT-003',
+        severity: 'error',
+        category: 'compatibility',
+        message: `Unknown target "${params.targetId}". Export rejected without silent fallback.`,
+        suggestion: `Valid target IDs are: ${TARGETS.map((t) => t.id).join(', ')}.`,
+      });
+    }
+    const target: TargetDefinition = knownTarget ?? {
+      id: params.targetId,
+      os: 'web',
+      arch: 'unknown',
+      label: params.targetId,
+      abi: 'Unknown',
+      artifacts: [],
+      requiredSdks: [],
+      description: `Unknown target "${params.targetId}".`,
+    };
+    const reason = warnings.map((w) => w.message).join(' ');
+    const digest = deterministicDigest(`${params.projectName}|${params.languageId}|${params.targetId}|${params.profile}`);
+    return {
+      valid: false,
+      projectName: params.projectName,
+      languageId: params.languageId,
+      target,
+      profile: params.profile,
+      compatibility: {
+        languageId: params.languageId,
+        os: target.os,
+        status: 'Unsupported',
+        arch: [],
+        abi: 'Unknown',
+        backend: 'None',
+        runtime: 'None',
+        requiredSdk: 'None',
+        requiredToolchain: 'None',
+        artifactFormat: 'None',
+        reason,
+      },
+      steps: [
+        {
+          order: 1,
+          phase: 'Validate Compatibility',
+          command: `cpc check --language ${params.languageId} --target ${params.targetId}`,
+          tool: 'Valdevra Core',
+          description: reason,
+          status: 'blocked',
+        },
+      ],
+      warnings,
+      manifest: {
+        manifestVersion: '1.0.0',
+        projectName: params.projectName,
+        buildId: `exp-${digest.slice(0, 10)}`,
+        compilerVersion: COMPILER_VERSION,
+        timestamp: new Date().toISOString(),
+        language: params.languageId,
+        languageVersion: knownLanguage?.versions[0] ?? 'unknown',
+        backend: 'None',
+        toolchain: 'None',
+        targetId: params.targetId,
+        targetOs: target.os,
+        targetArch: target.arch,
+        abi: 'Unknown',
+        profile: params.profile,
+        runtimeRequirement: 'None',
+        sdkRequirement: 'None',
+        artifactFormat: 'None',
+        outputFile: '',
+        optimized: true,
+        inputBytes: 0,
+        outputBytes: 0,
+        sha256: digest,
+        digestAlgorithm: 'fnv1a-256',
+        signingStatus: 'unsigned',
+        status: 'Unsupported',
+        reproducible: true,
+        dependencies: [],
+      },
+      summary: `Export blocked: ${reason}`,
+    };
+  }
+
+  const language = knownLanguage;
+  const target = knownTarget;
   const compatibility = getCompatibility(language.id, target.os);
   const warnings: Diagnostic[] = [];
 
@@ -486,6 +764,7 @@ export function runCliCommand(
       files: number;
       hashedJsFile: string;
       hashedCssFile: string;
+      sourceMapFile?: string;
       jsBytes: number;
       cssBytes: number;
       bundleBytes: number;
@@ -493,6 +772,25 @@ export function runCliCommand(
       usedExports: string[];
       unusedExports: string[];
       cycles: string[][];
+    };
+    verifySummary?: {
+      ok: boolean;
+      outDir: string;
+      manifestVersion: string;
+      buildId: string;
+      algorithm: string;
+      checked: number;
+      passed: number;
+      failed: number;
+      results: Array<{
+        file: string;
+        status: 'ok' | 'missing' | 'mismatch' | 'unsafe';
+        expectedSha256: string;
+        actualSha256?: string;
+        expectedBytes?: number;
+        actualBytes?: number;
+        reason?: string;
+      }>;
     };
   }
 ): CliCommandOutput {
@@ -529,6 +827,8 @@ export function runCliCommand(
         'Commands:',
         '  languages                          List all 20 programming languages + Web frontends',
         '  targets                            List all supported OS & architecture targets',
+        '  backends [--language <l>] [--target <os>] List capability-based compiler backends',
+        '  interop  [--language <l>]          List documented cross-language boundary contracts',
         '  plugins                            List registered sandboxed plugins & adapters',
         '  compile --language <l> --target <t> Validate & compile source with VUIR output',
         '  build   [--dir <d>] [--optimize] [--write] [--out <d>] Bundle Web modules & write assets',
@@ -545,6 +845,7 @@ export function runCliCommand(
         '  create <name> [--language <l>] [--write] Generate or scaffold starter project',
         '  dev                                Show development server workflow',
         '  test                               Show test suite execution guidance',
+        '  verify  [--out <d>]                Verify dist/manifest.json SHA-256 artifact checksums',
         '  deploy --target <t>                Validate deployment readiness checklist',
         '  clean   [--out <d>] [--write]      Clear build cache or verified cpc output directory',
         '  version                            Print compiler and VUIR version',
@@ -605,6 +906,69 @@ export function runCliCommand(
           artifacts: t.artifacts,
         })),
       },
+    };
+  }
+
+  if (cmd === 'backends') {
+    const langFilter = getFlag('language')?.toLowerCase();
+    const targetFilter = getFlag('target')?.toLowerCase();
+    const normalizedOs = targetFilter ? targetFilter.split('-')[0] : undefined;
+    let list = BACKENDS;
+    if (langFilter) {
+      list = list.filter((b) => b.sourceLanguages.includes(langFilter));
+      if (list.length === 0) {
+        return { command: rawInput, exitCode: 1, lines: [`Unknown language "${langFilter}". Run "cpc languages".`] };
+      }
+    }
+    if (normalizedOs) {
+      list = list.filter((b) => b.targetOs.includes(normalizedOs as (typeof b.targetOs)[number]));
+    }
+    return {
+      command: rawInput,
+      exitCode: 0,
+      lines: [
+        `Capability-Based Backend Registry (${list.length}):`,
+        ...list.map(
+          (b) => `  ${b.id.padEnd(20)} [${b.strategy.padEnd(7)}] ${b.name} (${b.targetOs.join(', ') || 'none'})`,
+        ),
+      ],
+      json: { count: list.length, backends: list },
+    };
+  }
+
+  if (cmd === 'interop') {
+    const langFilter = getFlag('language')?.toLowerCase();
+    let list = INTEROP_CONTRACTS;
+    if (langFilter) {
+      const langObj = getLanguageById(langFilter);
+      const token = langObj ? langObj.name.toLowerCase() : langFilter;
+      list = INTEROP_CONTRACTS.filter(
+        (c) =>
+          c.id.toLowerCase().includes(langFilter) ||
+          c.from.toLowerCase().includes(token) ||
+          c.to.toLowerCase().includes(token) ||
+          c.from.toLowerCase().includes(langFilter) ||
+          c.to.toLowerCase().includes(langFilter)
+      );
+      if (list.length === 0) {
+        return {
+          command: rawInput,
+          exitCode: 0,
+          lines: [`No documented cross-language interop contracts match "${langFilter}". Run "cpc interop".`],
+          json: { count: 0, contracts: [] },
+        };
+      }
+    }
+    return {
+      command: rawInput,
+      exitCode: 0,
+      lines: [
+        `Cross-Language Interoperability Contracts (${list.length}):`,
+        ...list.map(
+          (c) => `  ${c.id.padEnd(22)} ${c.from} ↔ ${c.to} [${c.mechanism} · ${c.status}]`
+        ),
+      ],
+      json: { count: list.length, contracts: list },
     };
   }
 
@@ -716,7 +1080,7 @@ export function runCliCommand(
     const targetId = (getFlag('target') ?? 'web').toLowerCase();
     const profile = (getFlag('profile') ?? (targetId === 'web' ? 'web-app' : 'native-cli')) as AppProfile;
     const plan = createExportPlan({
-      projectName: 'valdevra-workspace',
+      projectName: getFlag('name') ?? 'valdevra-workspace',
       languageId: langId,
       targetId,
       profile,
@@ -755,6 +1119,7 @@ export function runCliCommand(
           `  Entry:        ${bs.entryFile}`,
           `  Files:        ${bs.files} modules bundled`,
           `  JS Asset:     ${bs.hashedJsFile} (${bs.jsBytes} B)`,
+          ...(bs.sourceMapFile ? [`  Source Map:   ${bs.sourceMapFile}`] : []),
           `  CSS Asset:    ${bs.hashedCssFile} (${bs.cssBytes} B)`,
           `  HTML Bundle:  dist/bundle.html (${bs.bundleBytes} B)`,
           `  Tree Shaking: ${bs.usedExports.length}/${bs.usedExports.length + bs.unusedExports.length} exports used (unused: ${bs.unusedExports.join(', ') || 'none'})`,
@@ -792,7 +1157,7 @@ export function runCliCommand(
       lines: [
         `cpc ${cmd} --language ${langId} --target ${targetId}${optimize ? ' --optimize' : ''}`,
         `  Status:   ${result.ok ? 'OK' : 'FAILED'} (${result.compatibility.status}) in ${result.durationMs}ms`,
-        `  Backend:  ${result.language.backend}`,
+        `  Backend:  ${result.manifest.backend}`,
         `  Output:   ${result.outputFile} (${result.manifest.outputBytes} bytes, ${result.manifest.digestAlgorithm} ${result.manifest.sha256.slice(0, 12)})`,
         `  VUIR:     v${result.vuir.vuirVersion}, ${result.vuir.metadata.nodeCount} nodes`,
         ...result.diagnostics.slice(0, 6).map((d) => `  [${d.severity.toUpperCase()}] ${d.code}: ${d.message}`),
@@ -819,12 +1184,18 @@ export function runCliCommand(
     const patch = formatUnifiedPatch(fileName, result.outputFile, diff);
     return {
       command: rawInput,
-      exitCode: 0,
-      lines: [
-        `cpc diff --language ${langId} --target ${targetId}${optimize ? ' --optimize' : ' --no-optimize'} (+${diff.added} / -${diff.removed})`,
-        ...patch.split('\n'),
-      ],
+      exitCode: result.ok ? 0 : 1,
+      lines: result.ok
+        ? [
+            `cpc diff --language ${langId} --target ${targetId}${optimize ? ' --optimize' : ' --no-optimize'} (+${diff.added} / -${diff.removed})`,
+            ...patch.split('\n'),
+          ]
+        : [
+            `cpc diff --language ${langId} --target ${targetId} — FAILED (${result.compatibility.status})`,
+            ...result.diagnostics.slice(0, 6).map((d) => `  [${d.severity.toUpperCase()}] ${d.code}: ${d.message}`),
+          ],
       json: {
+        ok: result.ok,
         fromFile: fileName,
         toFile: result.outputFile,
         languageId: langId,
@@ -834,6 +1205,7 @@ export function runCliCommand(
         removed: diff.removed,
         unchanged: diff.unchanged,
         patch,
+        diagnostics: result.diagnostics,
       },
     };
   }
@@ -843,7 +1215,7 @@ export function runCliCommand(
     const langId = (getFlag('language') ?? (targetId === 'ios-arm64' ? 'swift' : targetId === 'android-arm64' ? 'kotlin' : 'c')).toLowerCase();
     const profile = (getFlag('profile') ?? (targetId === 'web' ? 'web-app' : targetId.includes('ios') || targetId.includes('android') ? 'mobile-app' : 'native-cli')) as AppProfile;
     const plan = createExportPlan({
-      projectName: 'valdevra-app',
+      projectName: getFlag('name') ?? 'valdevra-app',
       languageId: langId,
       targetId,
       profile,
@@ -967,11 +1339,18 @@ export function runCliCommand(
       lines: [
         'cpc test — Core verification suites',
         '  Run automated unit tests with: npm test',
-        '  Suites: compiler, bundler, sbom, workspace, diff (node:test via tsx)',
+        '  Suites: compiler, bundler, sbom, workspace, diff, session (node:test via tsx)',
       ],
       json: {
         command: 'npm test',
-        suites: ['compiler.test.ts', 'bundler.test.ts', 'sbom.test.ts', 'workspace.test.ts', 'diff.test.ts'],
+        suites: [
+          'compiler.test.ts',
+          'bundler.test.ts',
+          'sbom.test.ts',
+          'workspace.test.ts',
+          'diff.test.ts',
+          'session.test.ts',
+        ],
       },
     };
   }
@@ -1084,6 +1463,37 @@ export function runCliCommand(
         `  Status:       ${result.compatibility.status} · Zero mandatory core deps`,
       ],
       json: payload,
+    };
+  }
+
+  if (cmd === 'verify') {
+    const vs = context?.verifySummary;
+    if (vs) {
+      return {
+        command: rawInput,
+        exitCode: vs.ok ? 0 : 1,
+        lines: [
+          `cpc verify — ${vs.outDir} (${vs.buildId} · ${vs.algorithm.toUpperCase()})`,
+          `  Result:   ${vs.ok ? 'VERIFIED' : 'FAILED'} (${vs.passed}/${vs.checked} artifacts valid)`,
+          ...vs.results.map((r) => {
+            const detail =
+              r.status === 'ok'
+                ? `${r.actualSha256?.slice(0, 12) ?? ''} (${r.actualBytes ?? 0} B)`
+                : r.reason ?? r.status;
+            return `  [${r.status.toUpperCase().padEnd(8)}] ${r.file} — ${detail}`;
+          }),
+        ],
+        json: vs,
+      };
+    }
+    return {
+      command: rawInput,
+      exitCode: 0,
+      lines: [
+        'cpc verify — Artifact integrity verification',
+        '  Run `npm run cpc -- verify --out dist` locally after `cpc build --write` to verify SHA-256 checksums on disk.',
+      ],
+      json: { verified: false, reason: 'no-filesystem-in-browser-terminal' },
     };
   }
 

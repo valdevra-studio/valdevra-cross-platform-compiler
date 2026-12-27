@@ -4,8 +4,8 @@
  * templates, and reproducible workspace snapshot export. Zero DOM dependencies.
  */
 
-import { deterministicDigest } from './pipeline';
-import { getLanguageById } from './registry';
+import { deterministicDigest } from './digest';
+import { getLanguageById, getTargetById } from './registry';
 import type { SampleFile } from './samples';
 
 export interface WorkspaceFile extends SampleFile {
@@ -33,8 +33,11 @@ const EXTENSION_MAP: Array<{ ext: string; languageId: string; label: string; gro
   { ext: '.ts', languageId: 'typescript', label: 'TypeScript', group: 'web-project', defaultTarget: 'web' },
   { ext: '.tsx', languageId: 'typescript', label: 'TypeScript', group: 'web-project', defaultTarget: 'web' },
   { ext: '.mts', languageId: 'typescript', label: 'TypeScript', group: 'web-project', defaultTarget: 'web' },
+  { ext: '.cts', languageId: 'typescript', label: 'TypeScript', group: 'web-project', defaultTarget: 'web' },
   { ext: '.js', languageId: 'javascript', label: 'JavaScript', group: 'web-project', defaultTarget: 'web' },
+  { ext: '.jsx', languageId: 'javascript', label: 'JavaScript', group: 'web-project', defaultTarget: 'web' },
   { ext: '.mjs', languageId: 'javascript', label: 'JavaScript', group: 'web-project', defaultTarget: 'web' },
+  { ext: '.cjs', languageId: 'javascript', label: 'JavaScript', group: 'web-project', defaultTarget: 'web' },
   { ext: '.html', languageId: 'html', label: 'HTML', group: 'web-project', defaultTarget: 'web' },
   { ext: '.htm', languageId: 'html', label: 'HTML', group: 'web-project', defaultTarget: 'web' },
   { ext: '.css', languageId: 'css', label: 'CSS', group: 'web-project', defaultTarget: 'web' },
@@ -43,6 +46,7 @@ const EXTENSION_MAP: Array<{ ext: string; languageId: string; label: string; gro
   { ext: '.cpp', languageId: 'cpp', label: 'C++', group: 'native-and-vm', defaultTarget: 'linux-x64' },
   { ext: '.cc', languageId: 'cpp', label: 'C++', group: 'native-and-vm', defaultTarget: 'linux-x64' },
   { ext: '.cxx', languageId: 'cpp', label: 'C++', group: 'native-and-vm', defaultTarget: 'linux-x64' },
+  { ext: '.hpp', languageId: 'cpp', label: 'C++', group: 'native-and-vm', defaultTarget: 'linux-x64' },
   { ext: '.c', languageId: 'c', label: 'C', group: 'native-and-vm', defaultTarget: 'linux-x64' },
   { ext: '.h', languageId: 'c', label: 'C', group: 'native-and-vm', defaultTarget: 'linux-x64' },
   { ext: '.rs', languageId: 'rust', label: 'Rust', group: 'native-and-vm', defaultTarget: 'linux-x64' },
@@ -140,7 +144,7 @@ export function createStarterContent(languageId: string, fileName: string): stri
     case 'javascript':
       return `export function run${safeIdent.charAt(0).toUpperCase()}${safeIdent.slice(1)}(value = 1) {\n  return value * 2;\n}\n`;
     case 'html':
-      return `<!doctype html>\n<html lang="en">\n  <head>\n    <meta charset="UTF-8" />\n    <title>${base}</title>\n    <meta name="description" content="Generated in Valdevra Compiler." />\n  </head>\n  <body>\n    <main>\n      <h1>${base}</h1>\n    </main>\n  </body>\n</html>\n`;
+      return `<!doctype html>\n<html lang="en">\n  <head>\n    <meta charset="UTF-8" />\n    <meta name="viewport" content="width=device-width, initial-scale=1.0" />\n    <title>${base}</title>\n    <meta name="description" content="Generated in Valdevra Compiler." />\n  </head>\n  <body>\n    <main>\n      <h1>${base}</h1>\n    </main>\n  </body>\n</html>\n`;
     case 'css':
       return `.${safeIdent} {\n  display: grid;\n  gap: 1rem;\n  padding: 1.5rem;\n}\n`;
     case 'json':
@@ -287,8 +291,16 @@ export function parseWorkspaceSnapshot(rawJson: string): ParsedSnapshotResult {
     }
     const cleanName = normalizeWorkspacePath(f.fileName);
     const hasUnsafeSegment = cleanName.split('/').some((seg) => !seg || seg === '..' || seg.startsWith('.'));
-    if (!cleanName || cleanName.includes('..') || hasUnsafeSegment) {
+    if (
+      !cleanName ||
+      cleanName.length > 240 ||
+      hasUnsafeSegment ||
+      !/^[A-Za-z0-9_./-]+$/.test(cleanName)
+    ) {
       return { ok: false, error: `Rejected unsafe file path: "${f.fileName}".` };
+    }
+    if (new TextEncoder().encode(f.content).byteLength > 512_000) {
+      return { ok: false, error: `Snapshot file "${cleanName}" exceeds the 512 KB per-file limit.` };
     }
     const key = cleanName.toLowerCase();
     if (seen.has(key)) continue;
@@ -304,7 +316,7 @@ export function parseWorkspaceSnapshot(rawJson: string): ParsedSnapshotResult {
         ? f.group
         : groupForLanguage(languageId);
     const defaultTarget =
-      typeof f.defaultTarget === 'string' && f.defaultTarget.length > 0
+      typeof f.defaultTarget === 'string' && getTargetById(f.defaultTarget)
         ? f.defaultTarget
         : defaultTargetForLanguage(languageId);
 

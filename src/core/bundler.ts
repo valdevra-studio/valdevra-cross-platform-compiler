@@ -5,7 +5,7 @@
  * and emits a deterministic standalone bundle + content-hashed asset manifest.
  */
 
-import { buildModuleGraph, compileSource, deterministicDigest } from './pipeline';
+import { buildModuleGraph, compileSource, deterministicDigest, type CompilationCache } from './pipeline';
 import type { Diagnostic, ModuleGraph } from './types';
 
 export interface WorkspaceFile {
@@ -31,6 +31,8 @@ export interface WebBundleResult {
   bundledCss: string;
   hashedJsFile: string;
   hashedCssFile: string;
+  hashedSourceMapFile: string;
+  sourceMapJson: string;
   assets: BundleAsset[];
   graph: ModuleGraph;
   diagnostics: Diagnostic[];
@@ -56,12 +58,135 @@ function byteLen(str: string): number {
   return str.length;
 }
 
+const VLQ_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+
+function encodeVlq(value: number): string {
+  let vlq = value < 0 ? ((-value) << 1) + 1 : value << 1;
+  let out = '';
+  do {
+    let digit = vlq & 31;
+    vlq >>>= 5;
+    if (vlq > 0) digit |= 32;
+    out += VLQ_CHARS[digit];
+  } while (vlq > 0);
+  return out;
+}
+
+function buildBundleSourceMap(
+  generatedFile: string,
+  chunks: Array<{
+    fileName: string;
+    originalContent: string;
+    emittedCode: string;
+    compiledCode: string;
+    lineMappings?: Array<{ generatedLine: number; sourceLine: number }>;
+  }>
+): string {
+  const sources = chunks.map((c) => c.fileName);
+  const sourcesContent = chunks.map((c) => c.originalContent);
+  const mappingLines: string[] = [];
+  let prevSourceIdx = 0;
+  let prevOrigLine = 0;
+
+  for (let chunkIdx = 0; chunkIdx < chunks.length; chunkIdx++) {
+    const chunk = chunks[chunkIdx];
+    const emittedLines = chunk.emittedCode.split('\n');
+    const compiledLines = chunk.compiledCode.split('\n');
+    const origLineByCompiled = new Map<number, number>();
+    for (const lm of chunk.lineMappings ?? []) {
+      origLineByCompiled.set(lm.generatedLine - 1, lm.sourceLine - 1);
+    }
+    const maxOrigLine = Math.max(0, chunk.originalContent.split('\n').length - 1);
+    let searchCursor = 0;
+
+    if (chunkIdx > 0) {
+      // Blank separator line between modules (joined by '\n\n')
+      mappingLines.push('');
+    }
+    // Line 0 is the `/* Module: <file> */` banner
+    mappingLines.push('');
+    for (let lineIdx = 1; lineIdx < emittedLines.length; lineIdx++) {
+      const emittedTrim = emittedLines[lineIdx].trim();
+      let targetOrigLine = -1;
+
+      if (emittedTrim) {
+        // Match forward in compiledLines to locate the corresponding original sourceLine via lineMappings
+        const probe = emittedTrim.replace(/^const\s+\w+\s*=\s*\w+;$/, '');
+        if (probe) {
+          for (let ci = searchCursor; ci < compiledLines.length; ci++) {
+            const compTrim = compiledLines[ci].trim();
+            if (!compTrim) continue;
+            const compStripped = compTrim
+              .replace(/^export\s+default\s+/, '')
+              .replace(/^export\s+(?=(?:async\s+)?(?:function|const|let|var|class)\b)/, '');
+            if (compStripped === emittedTrim || compTrim === emittedTrim) {
+              const mapped = origLineByCompiled.get(ci);
+              targetOrigLine = mapped !== undefined ? mapped : ci;
+              searchCursor = ci + 1;
+              break;
+            }
+          }
+        }
+      }
+
+      if (targetOrigLine < 0) {
+        if (!emittedTrim) {
+          mappingLines.push('');
+          continue;
+        }
+        targetOrigLine = Math.min(maxOrigLine, origLineByCompiled.get(searchCursor) ?? Math.max(0, lineIdx - 1));
+      } else {
+        targetOrigLine = Math.min(maxOrigLine, Math.max(0, targetOrigLine));
+      }
+
+      const segment =
+        encodeVlq(0) +
+        encodeVlq(chunkIdx - prevSourceIdx) +
+        encodeVlq(targetOrigLine - prevOrigLine) +
+        encodeVlq(0);
+      prevSourceIdx = chunkIdx;
+      prevOrigLine = targetOrigLine;
+      mappingLines.push(segment);
+    }
+  }
+
+  return JSON.stringify(
+    {
+      version: 3,
+      file: generatedFile.replace(/^.*\//, ''),
+      sourceRoot: '',
+      sources,
+      sourcesContent,
+      names: [],
+      mappings: mappingLines.join(';'),
+    },
+    null,
+    2
+  );
+}
+
 function extractNamedExports(code: string): string[] {
   const names: string[] = [];
-  const re = /\bexport\s+(?:async\s+)?(?:function|const|let|var|class)\s+([A-Za-z_]\w*)/g;
+  const seen = new Set<string>();
+  const add = (n: string) => {
+    if (n && !seen.has(n)) {
+      seen.add(n);
+      names.push(n);
+    }
+  };
+  const re = /^\s*export\s+(?:async\s+)?(?:function|const|let|var|class)\s+([A-Za-z_]\w*)/gm;
   let m: RegExpExecArray | null;
   while ((m = re.exec(code)) !== null) {
-    names.push(m[1]);
+    add(m[1]);
+  }
+  const listRe = /^\s*export\s+\{([^}]+)\}\s*;?\s*$/gm;
+  while ((m = listRe.exec(code)) !== null) {
+    for (const part of m[1].split(',')) {
+      const trimmed = part.trim();
+      if (!trimmed || /^type\s+/.test(trimmed)) continue;
+      const exported = trimmed.split(/\s+as\s+/)[1]?.trim() ?? trimmed.split(/\s+as\s+/)[0]?.trim();
+      if (exported) add(exported);
+    }
   }
   return names;
 }
@@ -113,20 +238,22 @@ function stripModuleSyntax(code: string): string {
     .replace(/^\s*import\s+[\s\S]*?from\s+['"][^'"]+['"];?\s*$/gm, '')
     .replace(/^\s*import\s+['"][^'"]+['"];?\s*$/gm, '')
     .replace(/^\s*export\s+\*(?:\s+as\s+[A-Za-z_]\w*)?\s+from\s+['"][^'"]+['"];?\s*$/gm, '')
-    .replace(/^\s*export\s+\{[^}]*\};?\s*$/gm, '')
-    .replace(/\bexport\s+default\s+/g, '')
-    .replace(/\bexport\s+(?=(?:async\s+)?(?:function|const|let|var|class)\b)/g, '')
+    .replace(/^\s*export\s+\{([^}]*)\};?\s*$/gm, (_all, specList: string) => collectAliases(specList))
+    .replace(/^(\s*)export\s+default\s+/gm, '$1')
+    .replace(/^(\s*)export\s+(?=(?:async\s+)?(?:function|const|let|var|class)\b)/gm, '$1')
     .trim();
   return aliases.length > 0 ? `${aliases.join('\n')}\n${body}`.trim() : body;
 }
 
 export function bundleWebProject(
   files: WorkspaceFile[],
-  options?: { entryFile?: string; optimize?: boolean }
+  options?: { entryFile?: string; optimize?: boolean; cache?: CompilationCache }
 ): WebBundleResult {
   const start = typeof performance !== 'undefined' ? performance.now() : Date.now();
   const optimize = options?.optimize ?? true;
   const entryFile = options?.entryFile ?? 'src/app.ts';
+  const compile = (req: Parameters<typeof compileSource>[0]) =>
+    options?.cache ? options.cache.compile(req).result : compileSource(req);
 
   const webFiles = files.filter((f) =>
     ['typescript', 'javascript', 'html', 'css', 'json'].includes(f.languageId)
@@ -185,6 +312,13 @@ export function bundleWebProject(
   let anyWildcardImport = false;
   const allExports: string[] = [];
   const emittedJsChunks: string[] = [];
+  const sourceMapChunks: Array<{
+    fileName: string;
+    originalContent: string;
+    emittedCode: string;
+    compiledCode: string;
+    lineMappings?: Array<{ generatedLine: number; sourceLine: number }>;
+  }> = [];
   const assets: BundleAsset[] = [];
   let inputBytes = 0;
 
@@ -193,7 +327,7 @@ export function bundleWebProject(
     const extracted = extractNamedImports(file.content);
     for (const imp of extracted.names) allImportedNames.add(imp);
     if (extracted.hasWildcard) anyWildcardImport = true;
-    const compiled = compileSource({
+    const compiled = compile({
       source: file.content,
       fileName: file.fileName,
       languageId: file.languageId,
@@ -207,7 +341,15 @@ export function bundleWebProject(
     }
     const stripped = stripModuleSyntax(compiled.outputCode);
     if (stripped) {
-      emittedJsChunks.push(`/* Module: ${file.fileName} */\n${stripped}`);
+      const chunkText = `/* Module: ${file.fileName} */\n${stripped}`;
+      emittedJsChunks.push(chunkText);
+      sourceMapChunks.push({
+        fileName: file.fileName,
+        originalContent: file.content,
+        emittedCode: chunkText,
+        compiledCode: compiled.outputCode,
+        lineMappings: compiled.sourceMap?.lineMappings,
+      });
     }
   }
 
@@ -226,12 +368,21 @@ export function bundleWebProject(
   const bundledJs = emittedJsChunks.join('\n\n');
   const jsHash = deterministicDigest(bundledJs).slice(0, 8);
   const hashedJsFile = `dist/assets/app.${jsHash}.js`;
+  const hashedSourceMapFile = `${hashedJsFile}.map`;
+  const sourceMapJson = buildBundleSourceMap(hashedJsFile, sourceMapChunks);
   assets.push({
     originalPath: entryFile,
     emittedPath: hashedJsFile,
     kind: 'script',
     bytes: byteLen(bundledJs),
     sha256: deterministicDigest(bundledJs),
+  });
+  assets.push({
+    originalPath: entryFile,
+    emittedPath: hashedSourceMapFile,
+    kind: 'data',
+    bytes: byteLen(sourceMapJson),
+    sha256: deterministicDigest(sourceMapJson),
   });
 
   // Order CSS files topologically so imported stylesheets precede dependents
@@ -273,7 +424,7 @@ export function bundleWebProject(
             },
           )
         : css.content;
-    const compiled = compileSource({
+    const compiled = compile({
       source: sourceForCompile,
       fileName: css.fileName,
       languageId: 'css',
@@ -298,7 +449,7 @@ export function bundleWebProject(
   let projectConfig: Record<string, unknown> = {};
   for (const jf of jsonFiles) {
     inputBytes += byteLen(jf.content);
-    const compiled = compileSource({
+    const compiled = compile({
       source: jf.content,
       fileName: jf.fileName,
       languageId: 'json',
@@ -324,7 +475,7 @@ export function bundleWebProject(
     }
     assets.push({
       originalPath: jf.fileName,
-      emittedPath: `dist/${jf.fileName.replace(/^.*\//, '')}`,
+      emittedPath: `dist/${jf.fileName.replace(/\\/g, '/').replace(/^\/+/, '')}`,
       kind: 'data',
       bytes: byteLen(compiled.outputCode),
       sha256: compiled.manifest.sha256,
@@ -334,7 +485,7 @@ export function bundleWebProject(
   // Compile HTML & inject real bundled assets + live mount harness
   const rawHtml = htmlFile?.content ?? '<!doctype html><html lang="en"><head><title>Valdevra Build</title></head><body><main><h1>Valdevra Web Output</h1></main></body></html>';
   if (htmlFile) inputBytes += byteLen(htmlFile.content);
-  const htmlCompiled = compileSource({
+  const htmlCompiled = compile({
     source: rawHtml,
     fileName: htmlFile?.fileName ?? 'public/index.html',
     languageId: 'html',
@@ -406,8 +557,9 @@ export function bundleWebProject(
   let injectedStyle = false;
   let injectedScript = false;
   let bundleHtml = htmlCompiled.outputCode
-    .replace(/<link[^>]*rel=["']stylesheet["'][^>]*>/gi, '')
-    .replace(/<script[^>]*src=["'][^"']+["'][^>]*><\/script>/gi, '')
+    .replace(/<link[^>]*rel=["']stylesheet["'][^>]*href=["'](?!https?:\/\/|\/\/)[^"']+["'][^>]*>/gi, '')
+    .replace(/<link[^>]*href=["'](?!https?:\/\/|\/\/)[^"']+["'][^>]*rel=["']stylesheet["'][^>]*>/gi, '')
+    .replace(/<script[^>]*src=["'](?!https?:\/\/|\/\/)[^"']+["'][^>]*>\s*<\/script>/gi, '')
     .replace(/<\/head>/i, (tag) => {
       injectedStyle = true;
       return `  <style>\n${safeCss}\n  </style>\n${tag}`;
@@ -446,6 +598,8 @@ export function bundleWebProject(
     bundledCss,
     hashedJsFile,
     hashedCssFile,
+    hashedSourceMapFile,
+    sourceMapJson,
     assets,
     graph,
     diagnostics,

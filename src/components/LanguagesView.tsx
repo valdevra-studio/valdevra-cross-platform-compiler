@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { ArrowRight, Search } from 'lucide-react';
 import {
+  BACKENDS,
   INTEROP_CONTRACTS,
   PROGRAMMING_LANGUAGES,
   TARGET_OS_LIST,
@@ -10,7 +11,7 @@ import {
 import type { TargetOS, ToolchainStatus } from '../core/types';
 import { StatusText } from './StatusText';
 
-type SubView = 'directory' | 'matrix' | 'interop';
+type SubView = 'directory' | 'matrix' | 'backends' | 'interop';
 
 interface LanguagesViewProps {
   toolchains?: ToolchainStatus[];
@@ -103,6 +104,7 @@ export function LanguagesView({ toolchains = [], onOpenInWorkbench, onOpenExport
             [
               ['directory', 'Directory (20)', 'Directory (20)'],
               ['matrix', 'Compatibility Matrix', 'Matrix'],
+              ['backends', `Backends (${BACKENDS.length})`, `Backends (${BACKENDS.length})`],
               ['interop', 'Cross-Language Interop', 'Interop'],
             ] as Array<[SubView, string, string]>
           ).map(([id, fullLabel, shortLabel]) => (
@@ -382,6 +384,54 @@ export function LanguagesView({ toolchains = [], onOpenInWorkbench, onOpenExport
               </button>
             </div>
           </aside>
+        </div>
+      )}
+
+      {/* Capability-Based Backend Registry */}
+      {subView === 'backends' && (
+        <div className="bg-white border border-[#E2E8F0] rounded-lg overflow-hidden">
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr className="border-b border-[#E2E8F0] bg-[#F8FAFC] text-[#475569]">
+                  <th className="py-2.5 px-4 font-semibold">Backend ID</th>
+                  <th className="py-2.5 px-4 font-semibold">Name</th>
+                  <th className="py-2.5 px-4 font-semibold">Strategy</th>
+                  <th className="py-2.5 px-4 font-semibold">Target OS</th>
+                  <th className="py-2.5 px-4 font-semibold">Arch / ABI</th>
+                  <th className="py-2.5 px-4 font-semibold">Optimizations</th>
+                  <th className="py-2.5 px-4 font-semibold">Cross-Compile</th>
+                </tr>
+              </thead>
+              <tbody>
+                {BACKENDS.map((b) => (
+                  <tr key={b.id} className="border-b border-[#F1F5F9] hover:bg-[#F8FAFC]/60 align-top">
+                    <td className="py-3 px-4 font-mono text-[#0F172A] whitespace-nowrap">{b.id}</td>
+                    <td className="py-3 px-4 text-[#0F172A]">
+                      <div className="font-medium">{b.name}</div>
+                      <div className="text-[#64748B] mt-0.5">{b.toolchain}</div>
+                    </td>
+                    <td className="py-3 px-4 font-mono text-[#475569] capitalize whitespace-nowrap">{b.strategy}</td>
+                    <td className="py-3 px-4 font-mono text-[#334155]">
+                      {b.targetOs.length > 0 ? b.targetOs.join(', ') : 'none'}
+                    </td>
+                    <td className="py-3 px-4 text-[#334155]">
+                      <div className="font-mono">{b.architectures.length > 0 ? b.architectures.join(', ') : '—'}</div>
+                      <div className="text-[#64748B] mt-0.5">{b.abis.join(' · ') || '—'}</div>
+                    </td>
+                    <td className="py-3 px-4 font-mono text-[#475569] max-w-[260px]">
+                      {b.optimizationFeatures.join(', ')}
+                    </td>
+                    <td className="py-3 px-4 font-medium whitespace-nowrap">
+                      <span className={b.crossCompilation ? 'text-[#15803D]' : 'text-[#64748B]'}>
+                        {b.crossCompilation ? 'Yes' : 'Single target'}
+                      </span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
 

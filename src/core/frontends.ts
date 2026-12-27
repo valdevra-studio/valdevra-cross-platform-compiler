@@ -176,8 +176,20 @@ export function runJsTsFrontend(
 
   let insideInterfaceBlock = false;
   let interfaceBraceDepth = 0;
+  let insideTypeContinuation = false;
   let constantsFolded = 0;
   let deadCodeRemoved = 0;
+
+  const stripStringsAndLineComments = (line: string): string =>
+    line
+      .replace(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`/g, '')
+      .replace(/\/\*.*?\*\//g, '')
+      .replace(/\/\/.*$/, '');
+
+  const countBraceDelta = (line: string): number => {
+    const clean = stripStringsAndLineComments(line);
+    return (clean.match(/\{/g)?.length ?? 0) - (clean.match(/\}/g)?.length ?? 0);
+  };
 
   for (let i = 0; i < lines.length; i++) {
     const lineNum = i + 1;
@@ -185,6 +197,9 @@ export function runJsTsFrontend(
     const trimmed = rawLine.trim();
 
     if (trimmed === '' || trimmed.startsWith('//')) {
+      if (insideTypeContinuation && trimmed === '') {
+        insideTypeContinuation = false;
+      }
       if (!optimize) {
         outLines.push(rawLine);
       }
@@ -193,14 +208,24 @@ export function runJsTsFrontend(
 
     // Handle multi-line TypeScript interface/type blocks
     if (isTs && insideInterfaceBlock) {
-      for (const c of rawLine) {
-        if (c === '{') interfaceBraceDepth += 1;
-        if (c === '}') interfaceBraceDepth -= 1;
-      }
+      interfaceBraceDepth += countBraceDelta(rawLine);
       if (interfaceBraceDepth <= 0) {
         insideInterfaceBlock = false;
+        interfaceBraceDepth = 0;
       }
       continue;
+    }
+
+    // Handle multi-line TypeScript union/intersection type aliases (e.g. `type X =\n  | 'a'\n  | 'b';`)
+    if (isTs && insideTypeContinuation) {
+      const cleanCont = stripStringsAndLineComments(trimmed).trim();
+      if (cleanCont.startsWith('|') || cleanCont.startsWith('&')) {
+        if (cleanCont.endsWith(';')) {
+          insideTypeContinuation = false;
+        }
+        continue;
+      }
+      insideTypeContinuation = false;
     }
 
     // Detect TS interface declarations
@@ -213,14 +238,15 @@ export function runJsTsFrontend(
         location: { file: fileName, line: lineNum, column: 1 },
         meta: { strippedForRuntime: true },
       });
-      if (trimmed.includes('{')) {
-        interfaceBraceDepth = (trimmed.match(/\{/g)?.length ?? 0) - (trimmed.match(/\}/g)?.length ?? 0);
-        if (interfaceBraceDepth > 0) insideInterfaceBlock = true;
+      const delta = countBraceDelta(rawLine);
+      if (delta > 0) {
+        interfaceBraceDepth = delta;
+        insideInterfaceBlock = true;
       }
       continue;
     }
 
-    // Detect TS type alias
+    // Detect TS type alias (single-line, multi-line object, or multi-line union/intersection)
     const typeAliasMatch = isTs && trimmed.match(/^(?:export\s+)?type\s+([A-Za-z_]\w*)\s*=/);
     if (typeAliasMatch) {
       nodes.push({
@@ -230,6 +256,17 @@ export function runJsTsFrontend(
         location: { file: fileName, line: lineNum, column: 1 },
         meta: { alias: true, strippedForRuntime: true },
       });
+      const delta = countBraceDelta(rawLine);
+      if (delta > 0) {
+        interfaceBraceDepth = delta;
+        insideInterfaceBlock = true;
+      } else {
+        const cleanType = stripStringsAndLineComments(trimmed).trim();
+        const nextTrim = lines[i + 1]?.trim() ?? '';
+        if (!cleanType.endsWith(';') && (cleanType.endsWith('=') || nextTrim.startsWith('|') || nextTrim.startsWith('&'))) {
+          insideTypeContinuation = true;
+        }
+      }
       continue;
     }
 
@@ -348,14 +385,15 @@ export function runJsTsFrontend(
       });
     }
 
-    // Semantic warning for eval()
-    if (/\beval\s*\(/.test(codeOnlyLine)) {
+    // Semantic warning for eval() / new Function()
+    if (/\beval\s*\(/.test(codeOnlyLine) || /\bnew\s+Function\s*\(/.test(codeOnlyLine)) {
+      const colIdx = codeOnlyLine.indexOf('eval') >= 0 ? codeOnlyLine.indexOf('eval') : codeOnlyLine.indexOf('Function');
       diagnostics.push({
         code: 'SEC-001',
         severity: 'warning',
         category: 'security',
-        message: 'Dynamic eval() blocks static optimization and introduces code-injection risk.',
-        location: { file: fileName, line: lineNum, column: Math.max(1, codeOnlyLine.indexOf('eval') + 1) },
+        message: 'Dynamic eval() / new Function() blocks static optimization and introduces code-injection risk.',
+        location: { file: fileName, line: lineNum, column: Math.max(1, colIdx + 1) },
       });
     }
 
@@ -531,12 +569,13 @@ export function runHtmlFrontend(
     });
   }
 
-  if (!/<title>[\s\S]*?<\/title>/i.test(commentMasked)) {
+  const titleMatch = commentMasked.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+  if (!titleMatch || !titleMatch[1].trim()) {
     diagnostics.push({
       code: 'SEO-001',
       severity: 'warning',
       category: 'seo',
-      message: 'Missing <title> element in HTML document.',
+      message: !titleMatch ? 'Missing <title> element in HTML document.' : '<title> element is empty.',
     });
   }
 
@@ -549,10 +588,21 @@ export function runHtmlFrontend(
     });
   }
 
-  // Extract assets and check img alt
-  const tagRegex = /<(script|link|img|h1|main|header|footer|section|nav|button)\b([^>]*)>/gi;
+  if (/<(?:html|head)\b/i.test(commentMasked) && !/<meta[^>]*name=["']viewport["']/i.test(commentMasked)) {
+    diagnostics.push({
+      code: 'A11Y-003',
+      severity: 'info',
+      category: 'accessibility',
+      message: 'Missing <meta name="viewport"> tag for responsive mobile rendering.',
+      suggestion: 'Add <meta name="viewport" content="width=device-width, initial-scale=1.0"> inside <head>.',
+    });
+  }
+
+  // Extract assets and check img alt, anchors, buttons, and headings
+  const tagRegex = /<(script|link|img|a|h1|main|header|footer|section|nav|button)\b([^>]*)>/gi;
   let match: RegExpExecArray | null;
   let idx = 0;
+  let h1Count = 0;
   while ((match = tagRegex.exec(commentMasked)) !== null) {
     const tag = match[1].toLowerCase();
     const attrs = match[2];
@@ -563,6 +613,10 @@ export function runHtmlFrontend(
       name: tag,
       location: { file: fileName, ...loc },
     });
+
+    if (tag === 'h1') {
+      h1Count += 1;
+    }
 
     if (tag === 'img' && !/\balt\s*=/i.test(attrs)) {
       diagnostics.push({
@@ -575,15 +629,79 @@ export function runHtmlFrontend(
       });
     }
 
+    if (tag === 'a' && /\btarget\s*=\s*["']?_blank["']?/i.test(attrs)) {
+      const relMatch = attrs.match(/\brel\s*=\s*["']([^"']*)["']/i);
+      const relVal = (relMatch?.[1] ?? '').toLowerCase();
+      if (!relVal.includes('noopener') && !relVal.includes('noreferrer')) {
+        diagnostics.push({
+          code: 'SEC-002',
+          severity: 'warning',
+          category: 'security',
+          message: 'External <a target="_blank"> link is missing rel="noopener noreferrer".',
+          suggestion: 'Add rel="noopener noreferrer" to prevent reverse tabnabbing.',
+          location: { file: fileName, ...loc },
+        });
+      }
+    }
+
+    if (tag === 'button') {
+      const hasAccessibleAttr = /\b(?:aria-label|aria-labelledby|title)\s*=/i.test(attrs);
+      if (!hasAccessibleAttr) {
+        const afterOpen = commentMasked.slice(match.index + match[0].length);
+        const closeIdx = afterOpen.search(/<\/button\s*>/i);
+        if (closeIdx >= 0) {
+          const innerText = afterOpen.slice(0, closeIdx).replace(/<[^>]+>/g, '').trim();
+          const hasAriaImg = /<img[^>]*\balt\s*=\s*["'][^"']+["']/i.test(afterOpen.slice(0, closeIdx));
+          if (!innerText && !hasAriaImg) {
+            diagnostics.push({
+              code: 'A11Y-004',
+              severity: 'warning',
+              category: 'accessibility',
+              message: '<button> element has no accessible text or aria-label.',
+              suggestion: 'Add visible label text or an aria-label attribute for screen readers.',
+              location: { file: fileName, ...loc },
+            });
+          }
+        }
+      }
+    }
+
     const srcMatch = attrs.match(/(?:src|href)=["']([^"']+)["']/i);
     if (srcMatch && (tag === 'script' || tag === 'link' || tag === 'img')) {
       dependencies.push(srcMatch[1]);
     }
   }
 
-  const outputCode = optimize
-    ? source.replace(/<!--[\s\S]*?-->/g, '').replace(/>\s+</g, '><').trim()
-    : source;
+  if (/<body\b/i.test(commentMasked) && h1Count === 0) {
+    diagnostics.push({
+      code: 'SEO-003',
+      severity: 'info',
+      category: 'seo',
+      message: 'HTML document has no <h1> heading inside <body>.',
+    });
+  } else if (h1Count > 1) {
+    diagnostics.push({
+      code: 'SEO-004',
+      severity: 'warning',
+      category: 'seo',
+      message: `HTML document contains ${h1Count} <h1> headings (expected a single primary <h1>).`,
+    });
+  }
+
+  let outputCode = source;
+  if (optimize) {
+    const preserved: string[] = [];
+    outputCode = source
+      .replace(/<(pre|textarea|script|style)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, (block) => {
+        const token = `__VDV_HTML_KEEP_${preserved.length}__`;
+        preserved.push(block);
+        return token;
+      })
+      .replace(/<!--[\s\S]*?-->/g, '')
+      .replace(/>\s+</g, '><')
+      .trim()
+      .replace(/__VDV_HTML_KEEP_(\d+)__/g, (_all, i) => preserved[Number(i)] ?? '');
+  }
 
   return {
     outputCode,
@@ -1033,7 +1151,7 @@ export function runAdapterInspectorFrontend(
     // Function / Class detection across adapter languages
     const fnMatch =
       t.match(/^(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?fn\s+([A-Za-z_]\w*)/) ||
-      t.match(/^(?:async\s+)?def\s+([A-Za-z_]\w*)/) ||
+      t.match(/^(?:async\s+)?defp?\s+([A-Za-z_]\w*)/) ||
       t.match(/^func\s+(?:\([^)]*\)\s+)?([A-Za-z_]\w*)/) ||
       t.match(/^fun\s+([A-Za-z_]\w*)/) ||
       t.match(/^sub\s+([A-Za-z_]\w*)/) ||
@@ -1047,7 +1165,7 @@ export function runAdapterInspectorFrontend(
       nodes.push({ id: `fn_${++seq}`, kind: 'Function', name, location: { file: fileName, line: ln, column: 1 } });
     }
 
-    const clsMatch = t.match(/^(?:pub\s+)?(?:(?:public|private|protected|internal|static|final|abstract|data|sealed|case)\s+)*(?:struct|class|object|trait|protocol|defmodule|-module\()\s*([A-Za-z_]\w*)/);
+    const clsMatch = t.match(/^(?:pub\s+)?(?:(?:public|private|protected|internal|static|final|abstract|data|sealed|case)\s+)*(?:(?:struct|class|object|trait|protocol|defmodule)\s+|-module\(\s*)([A-Za-z_]\w*)/);
     if (clsMatch) {
       nodes.push({ id: `type_${++seq}`, kind: 'Class', name: clsMatch[1], location: { file: fileName, line: ln, column: 1 } });
     }

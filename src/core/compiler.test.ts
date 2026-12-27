@@ -699,5 +699,241 @@ test('TypeScript stripping preserves string literals and comments, and cpc compi
   assert.equal((cliDiff.json as { fromFile?: string })?.fromFile, 'sample.rs');
 });
 
+test('compileSource and createExportPlan reject unknown languages/targets without silent fallback', () => {
+  const badLang = compileSource({
+    source: 'x',
+    fileName: 'a.unknown',
+    languageId: 'brainf',
+    targetId: 'web',
+    optimize: false,
+  });
+  assert.equal(badLang.ok, false);
+  assert.ok(badLang.diagnostics.some((d) => d.code === 'LANG-001'));
+  assert.equal(badLang.manifest.status, 'Unsupported');
+  assert.equal(badLang.manifest.language, 'brainf');
 
+  const badTarget = compileSource({
+    source: 'export const x = 1;\n',
+    fileName: 'src/a.ts',
+    languageId: 'typescript',
+    targetId: 'mars-riscv',
+    optimize: false,
+  });
+  assert.equal(badTarget.ok, false);
+  assert.ok(badTarget.diagnostics.some((d) => d.code === 'TGT-003'));
+  assert.equal(badTarget.manifest.targetId, 'mars-riscv');
+
+  const badPlan = createExportPlan({
+    projectName: 'bad-target-test',
+    languageId: 'rust',
+    targetId: 'mars-riscv',
+    profile: 'native-cli',
+  });
+  assert.equal(badPlan.valid, false);
+  assert.ok(badPlan.warnings.some((w) => w.code === 'TGT-003'));
+  assert.equal(badPlan.steps[0]?.status, 'blocked');
+
+  const cliBad = runCliCommand('cpc compile --language typescript --target mars-riscv');
+  assert.equal(cliBad.exitCode, 1);
+  assert.ok(cliBad.lines.some((l) => l.includes('TGT-003')));
+  assert.ok(cliBad.lines.some((l) => l.includes('Backend:  None')));
+});
+
+test('capability-based BACKENDS registry, selectBackend, cpc backends, and incremental compilation cache work', () => {
+  assert.ok(CoreApi.BACKENDS.length >= 23);
+  const tsWeb = CoreApi.selectBackend('typescript', 'web');
+  assert.equal(tsWeb.ok, true);
+  assert.equal(tsWeb.backend?.id, 'backend-typescript');
+
+  const phpIos = CoreApi.selectBackend('php', 'ios-arm64');
+  assert.equal(phpIos.ok, false);
+  assert.equal(phpIos.compatibility?.status, 'Unsupported');
+
+  const unknownSel = CoreApi.selectBackend('rust', 'unknown-os');
+  assert.equal(unknownSel.ok, false);
+  assert.match(unknownSel.reason ?? '', /Unknown target/);
+
+  const cliBackends = runCliCommand('cpc backends --language rust');
+  assert.equal(cliBackends.exitCode, 0);
+  const payload = cliBackends.json as { count?: number; backends?: Array<{ id: string }> };
+  assert.equal(payload.count, 1);
+  assert.equal(payload.backends?.[0]?.id, 'backend-rust');
+
+  const webBackends = runCliCommand('cpc backends --target web');
+  assert.equal(webBackends.exitCode, 0);
+  const webPayload = webBackends.json as { count?: number; backends?: Array<{ targetOs: string[] }> };
+  assert.ok((webPayload.count ?? 0) >= 5);
+  assert.ok((webPayload.backends ?? []).every((b) => b.targetOs.includes('web')));
+
+  const cache = CoreApi.createCompilationCache();
+  const req = {
+    source: 'export const n: number = 2 + 3;\n',
+    fileName: 'src/cache.ts',
+    languageId: 'typescript',
+    targetId: 'web',
+    optimize: true,
+  };
+  const first = cache.compile(req);
+  const second = cache.compile(req);
+  assert.equal(first.cacheHit, false);
+  assert.equal(second.cacheHit, true);
+  assert.deepEqual(cache.stats(), { hits: 1, misses: 1, entries: 1 });
+  assert.equal(cache.invalidate('src/cache.ts'), 1);
+  const third = cache.compile(req);
+  assert.equal(third.cacheHit, false);
+  cache.clear();
+  assert.deepEqual(cache.stats(), { hits: 0, misses: 0, entries: 0 });
+
+  const bounded = CoreApi.createCompilationCache(2);
+  const makeReq = (n: number) => ({ ...req, source: `export const v = ${n};\n` });
+  bounded.compile(makeReq(1));
+  bounded.compile(makeReq(2));
+  assert.equal(bounded.compile(makeReq(1)).cacheHit, true); // refresh 1 so 2 is oldest
+  bounded.compile(makeReq(3)); // evicts 2
+  assert.equal(bounded.stats().entries, 2);
+  assert.equal(bounded.compile(makeReq(1)).cacheHit, true);
+  assert.equal(bounded.compile(makeReq(2)).cacheHit, false);
+});
+
+test('VUIR validation rejects malformed nodes safely and cpc diff fails on unknown targets', () => {
+  const nullNode = CoreApi.deserializeVuir(
+    JSON.stringify({ vuirVersion: '1.0.0', sourceFile: 'a.ts', language: 'typescript', nodes: [null] })
+  );
+  assert.equal(nullNode.module, undefined);
+  assert.ok(nullNode.diagnostics.some((d) => d.code === 'VUIR-004' && d.severity === 'error'));
+
+  const badChildren = CoreApi.deserializeVuir(
+    JSON.stringify({
+      vuirVersion: '1.0.0',
+      sourceFile: 'a.ts',
+      language: 'typescript',
+      nodes: [{ id: 'n1', kind: 'Module', name: 'root', children: 'not-an-array' }],
+    })
+  );
+  assert.equal(badChildren.module, undefined);
+  assert.ok(badChildren.diagnostics.some((d) => d.code === 'VUIR-004' && d.severity === 'error'));
+
+  const badDiff = runCliCommand('cpc diff --language typescript --target mars-riscv');
+  assert.equal(badDiff.exitCode, 1);
+  assert.ok(badDiff.lines.some((l) => l.includes('TGT-003')));
+});
+
+test('TypeScript frontend strips multi-line type aliases and ignores braces in interface comments/strings', () => {
+  const tsSource = [
+    'export interface Config {',
+    '  label: string; // example: }',
+    '  brace: "{";',
+    '}',
+    'export type User = {',
+    '  id: string;',
+    '  role: "admin" | "dev";',
+    '};',
+    'export type Mode =',
+    "  | 'fast'",
+    "  | 'safe'",
+    'export const ready = true;',
+  ].join('\n');
+  const res = compileSource({
+    source: tsSource,
+    fileName: 'src/types.ts',
+    languageId: 'typescript',
+    targetId: 'web',
+    optimize: true,
+  });
+  assert.equal(res.ok, true);
+  assert.ok(!res.outputCode.includes('label: string'));
+  assert.ok(!res.outputCode.includes('role:'));
+  assert.ok(!res.outputCode.includes("'fast'"));
+  assert.ok(res.outputCode.includes('export const ready = true;'));
+});
+
+test('adapter inspector requires whitespace after class-like keywords and detects Elixir defp and Erlang modules', () => {
+  const py = compileSource({
+    source: [
+      'className = "btn"',
+      'object_id = 42',
+      'structure = {}',
+      'class RealService:',
+      '    def run(self):',
+      '        return 1',
+    ].join('\n'),
+    fileName: 'src/svc.py',
+    languageId: 'python',
+    targetId: 'linux-x64',
+    optimize: false,
+  });
+  assert.deepEqual(
+    py.vuir.nodes.filter((n) => n.kind === 'Class').map((n) => n.name),
+    ['RealService'],
+  );
+
+  const ex = compileSource({
+    source: ['defmodule Worker do', '  def public_fn, do: :ok', '  defp helper, do: 1', 'end'].join('\n'),
+    fileName: 'lib/worker.ex',
+    languageId: 'elixir',
+    targetId: 'linux-x64',
+    optimize: false,
+  });
+  assert.deepEqual(
+    ex.vuir.nodes.filter((n) => n.kind === 'Class').map((n) => n.name),
+    ['Worker'],
+  );
+  assert.deepEqual(
+    ex.vuir.nodes.filter((n) => n.kind === 'Function').map((n) => n.name),
+    ['public_fn', 'helper'],
+  );
+
+  const erl = compileSource({
+    source: '-module(srv).\n-export([ping/0]).\n',
+    fileName: 'src/srv.erl',
+    languageId: 'erlang',
+    targetId: 'linux-x64',
+    optimize: false,
+  });
+  assert.deepEqual(
+    erl.vuir.nodes.filter((n) => n.kind === 'Class').map((n) => n.name),
+    ['srv'],
+  );
+});
+
+test('HTML5 frontend reports empty title, viewport, heading, button, and tabnabbing diagnostics while preserving <pre>', () => {
+  const html = [
+    '<!doctype html>',
+    '<html lang="en">',
+    '<head><title>   </title></head>',
+    '<body>',
+    '  <!-- remove me -->',
+    '  <h1>One</h1><h1>Two</h1>',
+    '  <a href="https://example.com" target="_blank">Visit</a>',
+    '  <button></button>',
+    '  <button aria-label="Close"></button>',
+    '  <pre><b>a</b> <b>b</b></pre>',
+    '</body>',
+    '</html>',
+  ].join('\n');
+  const res = compileSource({
+    source: html,
+    fileName: 'public/index.html',
+    languageId: 'html',
+    targetId: 'web',
+    optimize: true,
+  });
+  const codes = new Set(res.diagnostics.map((d) => d.code));
+  assert.ok(codes.has('SEO-001'), 'expected empty title SEO-001');
+  assert.ok(codes.has('A11Y-003'), 'expected missing viewport A11Y-003');
+  assert.ok(codes.has('SEO-004'), 'expected multiple h1 SEO-004');
+  assert.ok(codes.has('SEC-002'), 'expected target=_blank SEC-002');
+  assert.equal(res.diagnostics.filter((d) => d.code === 'A11Y-004').length, 1, 'expected exactly one unlabeled button');
+  assert.ok(res.outputCode.includes('<pre><b>a</b> <b>b</b></pre>'), res.outputCode);
+  assert.ok(!res.outputCode.includes('remove me'));
+
+  const js = compileSource({
+    source: 'const fn = new Function("return 1");\n',
+    fileName: 'src/dyn.js',
+    languageId: 'javascript',
+    targetId: 'web',
+    optimize: false,
+  });
+  assert.ok(js.diagnostics.some((d) => d.code === 'SEC-001'));
+});
 

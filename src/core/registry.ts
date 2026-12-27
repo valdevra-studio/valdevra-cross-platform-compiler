@@ -6,6 +6,7 @@
  */
 
 import type {
+  BackendDescriptor,
   InteropContract,
   LanguageDefinition,
   PlatformCompatibility,
@@ -964,12 +965,12 @@ export const PLUGINS: PluginDescriptor[] = [
   {
     id: '@valdevra/cpc-valdevra-adapter',
     name: 'Valdevra.js Framework Adapter',
-    version: '0.4.0-alpha',
+    version: '0.1.0-planned',
     kind: 'adapter',
     permissions: ['read:config', 'emit:web-bundle'],
     sandboxed: true,
-    status: 'optional',
-    description: 'Separate optional integration. The compiler core has zero dependency on Valdevra.js.',
+    status: 'not-installed',
+    description: 'Separate optional integration (not installed; requires inspecting the Valdevra.js repository). The compiler core has zero dependency on Valdevra.js.',
   },
   {
     id: 'adapter-mobile-sdk',
@@ -1013,3 +1014,67 @@ export const TOOLCHAIN_SPECS: ToolchainProbeSpec[] = [
   { id: 'rscript', name: 'R Runtime', binary: 'Rscript', args: ['--version'], languages: ['r'], classification: 'external-toolchain', note: 'Required for R statistical runtime and packaging.' },
   { id: 'wasmld', name: 'WASM Linker (wasm-ld)', binary: 'wasm-ld', args: ['--version'], languages: ['rust', 'c', 'cpp'], classification: 'optional-sdk', note: 'Links WebAssembly / WASI modules.' },
 ];
+
+/**
+ * Capability-based Backend Registry derived from the canonical language,
+ * target, and compatibility declarations so both registries never drift.
+ */
+export const BACKENDS: BackendDescriptor[] = LANGUAGES.map((lang) => {
+  const compatibleTargets = TARGETS.filter((t) => getCompatibility(lang.id, t.os).status !== 'Unsupported');
+  const unique = (items: string[]) => Array.from(new Set(items.filter(Boolean)));
+  const optimizationFeatures =
+    lang.id === 'typescript' || lang.id === 'javascript'
+      ? ['annotation-stripping', 'constant-folding', 'dead-code-elimination', 'import-dedup', 'tree-shaking']
+      : lang.id === 'css'
+      ? ['comment-stripping', 'minification', 'local-at-import-inlining']
+      : lang.id === 'html'
+      ? ['comment-stripping', 'whitespace-collapse']
+      : lang.id === 'json'
+      ? ['rfc8259-minification']
+      : lang.id === 'php'
+      ? ['comment-stripping', 'whitespace-trim']
+      : ['vuir-import-dedup', 'toolchain-native-optimization'];
+
+  return {
+    id: `backend-${lang.id}`,
+    name: lang.backend,
+    strategy: lang.strategy,
+    sourceLanguages: [lang.id],
+    languageVersions: [...lang.versions],
+    targetOs: Array.from(new Set(compatibleTargets.map((t) => t.os))),
+    outputFormats: unique([...lang.outputArtifacts, ...compatibleTargets.flatMap((t) => t.artifacts)]),
+    runtimeRequirement: lang.runtime,
+    sdkRequirements: unique(compatibleTargets.flatMap((t) => t.requiredSdks)),
+    toolchain: lang.toolchain,
+    toolchainBinary: lang.toolchainBinary,
+    architectures: Array.from(new Set(compatibleTargets.map((t) => t.arch))),
+    abis: unique(compatibleTargets.map((t) => getCompatibility(lang.id, t.os).abi)),
+    optimizationFeatures,
+    debugSupport: lang.debugSupport,
+    crossCompilation: compatibleTargets.length > 1,
+    limitations: [...lang.limitations],
+  };
+});
+
+export function selectBackend(languageId: string, targetId: string): {
+  ok: boolean;
+  backend?: BackendDescriptor;
+  target?: TargetDefinition;
+  compatibility?: PlatformCompatibility;
+  reason?: string;
+} {
+  const lang = getLanguageById(languageId);
+  if (!lang) {
+    return { ok: false, reason: `Unknown language "${languageId}".` };
+  }
+  const target = getTargetById(targetId);
+  if (!target) {
+    return { ok: false, reason: `Unknown target "${targetId}".` };
+  }
+  const compatibility = getCompatibility(lang.id, target.os);
+  const backend = BACKENDS.find((b) => b.sourceLanguages.includes(lang.id));
+  if (compatibility.status === 'Unsupported') {
+    return { ok: false, backend, target, compatibility, reason: compatibility.reason };
+  }
+  return { ok: Boolean(backend), backend, target, compatibility };
+}

@@ -60,8 +60,30 @@ export function validateVuir(module: VuirModule): Diagnostic[] {
   }
 
   const seenIds = new Set<string>();
-  const walk = (nodes: VuirNode[]) => {
-    for (const n of nodes) {
+  const walk = (nodes: unknown[], pathPrefix: string) => {
+    for (let i = 0; i < nodes.length; i++) {
+      const entry = nodes[i];
+      const nodePath = `${pathPrefix}[${i}]`;
+      if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+        diagnostics.push({
+          code: 'VUIR-004',
+          severity: 'error',
+          category: 'semantic',
+          message: `Invalid VUIR node at ${nodePath}: expected a JSON object.`,
+        });
+        continue;
+      }
+      const n = entry as Partial<VuirNode>;
+      if (typeof n.id !== 'string' || !n.id || typeof n.kind !== 'string' || !n.kind || typeof n.name !== 'string') {
+        diagnostics.push({
+          code: 'VUIR-004',
+          severity: 'error',
+          category: 'semantic',
+          message: `Invalid VUIR node at ${nodePath}: missing required id, kind, or name string fields.`,
+          location: n.location,
+        });
+        continue;
+      }
       if (seenIds.has(n.id)) {
         diagnostics.push({
           code: 'VUIR-003',
@@ -72,10 +94,22 @@ export function validateVuir(module: VuirModule): Diagnostic[] {
         });
       }
       seenIds.add(n.id);
-      if (n.children) walk(n.children);
+      if (n.children !== undefined) {
+        if (!Array.isArray(n.children)) {
+          diagnostics.push({
+            code: 'VUIR-004',
+            severity: 'error',
+            category: 'semantic',
+            message: `Invalid VUIR node "${n.id}": "children" must be an array when present.`,
+            location: n.location,
+          });
+        } else {
+          walk(n.children, `${nodePath}.children`);
+        }
+      }
     }
   };
-  walk(module.nodes);
+  walk(module.nodes, 'nodes');
 
   return diagnostics;
 }

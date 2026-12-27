@@ -5,6 +5,7 @@
  */
 
 export {
+  BACKENDS,
   COMPILER_VERSION,
   INTEROP_CONTRACTS,
   LANGUAGES,
@@ -17,14 +18,24 @@ export {
   getCompatibility,
   getLanguageById,
   getTargetById,
+  selectBackend,
 } from './registry';
+
+export {
+  createCompiler,
+  type CompilerInstance,
+  type CompilerOptions,
+  type PluginRegistrationResult,
+} from './compiler';
 
 export {
   buildModuleGraph,
   compileSource,
+  createCompilationCache,
   createExportPlan,
   deterministicDigest,
   runCliCommand,
+  type CompilationCache,
 } from './pipeline';
 
 export {
@@ -78,6 +89,7 @@ export {
 export type {
   AppProfile,
   ArtifactManifest,
+  BackendDescriptor,
   CliCommandOutput,
   CompilationRequest,
   CompilationResult,

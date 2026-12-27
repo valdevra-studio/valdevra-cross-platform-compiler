@@ -3,10 +3,10 @@
  * One compiler. Twenty languages. Native compilation. Five major operating systems.
  */
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Menu, X } from 'lucide-react';
 import { bundleWebProject } from './core/bundler';
-import { compileSource } from './core/pipeline';
+import { compileSource, createCompilationCache } from './core/pipeline';
 import { SAMPLE_FILES, type SampleFile } from './core/samples';
 import type { CompilationResult, ToolchainStatus } from './core/types';
 import { WorkbenchView } from './components/WorkbenchView';
@@ -210,8 +210,13 @@ export default function App() {
     [workspaceFiles, fileBuffers]
   );
 
+  const bundleCacheRef = useRef<ReturnType<typeof createCompilationCache> | null>(null);
+  if (!bundleCacheRef.current) {
+    bundleCacheRef.current = createCompilationCache(128);
+  }
+
   const webBundle = useMemo(
-    () => bundleWebProject(webProjectFiles, { entryFile: 'src/app.ts', optimize }),
+    () => bundleWebProject(webProjectFiles, { entryFile: 'src/app.ts', optimize, cache: bundleCacheRef.current ?? undefined }),
     [webProjectFiles, optimize]
   );
 

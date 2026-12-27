@@ -11,7 +11,7 @@
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
     "cpc": "tsx bin/cpc.ts",
-    "test": "tsx --test src/core/compiler.test.ts src/core/bundler.test.ts src/core/sbom.test.ts src/core/workspace.test.ts src/core/diff.test.ts"
+    "test": "tsx --test src/core/compiler.test.ts src/core/bundler.test.ts src/core/sbom.test.ts src/core/workspace.test.ts src/core/diff.test.ts src/core/session.test.ts"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",

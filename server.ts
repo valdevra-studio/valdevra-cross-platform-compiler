@@ -181,7 +181,7 @@ app.post('/api/compile-native', async (req, res) => {
     if (languageId === 'typescript' || languageId === 'javascript') {
       const esbuildPath = await resolveBinaryPath('esbuild');
       if (!esbuildPath) {
-        res.json({ verified: false, tool: null, message: 'esbuild binary not available on host.', sha256 });
+        res.json({ verified: false, tool: null, message: 'esbuild binary not available on host.', sha256, digestAlgorithm: 'sha256' });
         return;
       }
       const ext = languageId === 'typescript' ? 'ts' : 'js';
@@ -201,8 +201,8 @@ app.post('/api/compile-native', async (req, res) => {
           try {
             await execFileAsync(
               tscPath,
-              ['--noEmit', '--target', 'ES2022', '--module', 'ESNext', '--moduleResolution', 'bundler', '--skipLibCheck', inFile],
-              { timeout: 6000 }
+              ['--ignoreConfig', '--noEmit', '--target', 'ES2022', '--module', 'ESNext', '--moduleResolution', 'bundler', '--skipLibCheck', inFile],
+              { cwd: tmpDir, timeout: 6000 }
             );
             typeCheckNotes = 'tsc --noEmit: 0 type errors';
           } catch (tscErr) {
@@ -227,6 +227,7 @@ app.post('/api/compile-native', async (req, res) => {
         outputBytes: Buffer.byteLength(output, 'utf8'),
         outputCode: output,
         sha256: outHash,
+        digestAlgorithm: 'sha256',
         durationMs: Number((performance.now() - start).toFixed(2)),
         stderr: '',
         note: typeCheckNotes || undefined,
@@ -237,7 +238,7 @@ app.post('/api/compile-native', async (req, res) => {
     if (languageId === 'css') {
       const esbuildPath = await resolveBinaryPath('esbuild');
       if (!esbuildPath) {
-        res.json({ verified: false, tool: null, message: 'esbuild binary not available on host.', sha256 });
+        res.json({ verified: false, tool: null, message: 'esbuild binary not available on host.', sha256, digestAlgorithm: 'sha256' });
         return;
       }
       const inFile = path.join(tmpDir, 'entry.css');
@@ -258,6 +259,7 @@ app.post('/api/compile-native', async (req, res) => {
         outputBytes,
         outputCode: output,
         sha256: outHash,
+        digestAlgorithm: 'sha256',
         durationMs: Number((performance.now() - start).toFixed(2)),
         stderr: '',
         note: 'Verified and emitted by host esbuild CSS pipeline.',
@@ -269,7 +271,7 @@ app.post('/api/compile-native', async (req, res) => {
       const compiler = languageId === 'c' ? 'gcc' : 'g++';
       const binPath = await resolveBinaryPath(compiler);
       if (!binPath) {
-        res.json({ verified: false, tool: null, message: `${compiler} not installed on host.`, sha256 });
+        res.json({ verified: false, tool: null, message: `${compiler} not installed on host.`, sha256, digestAlgorithm: 'sha256' });
         return;
       }
       const ext = languageId === 'c' ? 'c' : 'cpp';
@@ -290,6 +292,7 @@ app.post('/api/compile-native', async (req, res) => {
         artifactBase64: binBuf.byteLength <= 256_000 ? binBuf.toString('base64') : undefined,
         outputBytes: binBuf.byteLength,
         sha256: binHash,
+        digestAlgorithm: 'sha256',
         durationMs: Number((performance.now() - start).toFixed(2)),
         stderr: sanitizeTmpPath(stderr, tmpDir).trim(),
         note: 'Compiled natively to ELF64 without executing the resulting binary.',
@@ -300,7 +303,7 @@ app.post('/api/compile-native', async (req, res) => {
     if (languageId === 'python') {
       const pyPath = await resolveBinaryPath('python3');
       if (!pyPath) {
-        res.json({ verified: false, tool: null, message: 'python3 not installed on host.', sha256 });
+        res.json({ verified: false, tool: null, message: 'python3 not installed on host.', sha256, digestAlgorithm: 'sha256' });
         return;
       }
       const inFile = path.join(tmpDir, 'module.py');
@@ -322,6 +325,7 @@ app.post('/api/compile-native', async (req, res) => {
         artifactBase64: pycBuf.byteLength <= 256_000 ? pycBuf.toString('base64') : undefined,
         outputBytes: pycBuf.byteLength,
         sha256: createHash('sha256').update(pycBuf).digest('hex'),
+        digestAlgorithm: 'sha256',
         durationMs: Number((performance.now() - start).toFixed(2)),
         stderr: '',
         note: 'Bytecode only — not a standalone native machine-code executable.',
@@ -332,7 +336,18 @@ app.post('/api/compile-native', async (req, res) => {
     if (languageId === 'perl') {
       const perlPath = await resolveBinaryPath('perl');
       if (!perlPath) {
-        res.json({ verified: false, tool: null, message: 'perl not installed on host.', sha256 });
+        res.json({ verified: false, tool: null, message: 'perl not installed on host.', sha256, digestAlgorithm: 'sha256' });
+        return;
+      }
+      if (/^\s*(?:BEGIN|CHECK|UNITCHECK)\s*\{/m.test(source)) {
+        res.status(422).json({
+          verified: false,
+          tool: 'perl -c',
+          error: 'Refusing Perl compile-time execution block (BEGIN/CHECK/UNITCHECK) during static syntax verification.',
+          durationMs: Number((performance.now() - start).toFixed(2)),
+          sha256,
+          digestAlgorithm: 'sha256',
+        });
         return;
       }
       const inFile = path.join(tmpDir, 'script.pl');
@@ -342,10 +357,13 @@ app.post('/api/compile-native', async (req, res) => {
         verified: true,
         tool: 'perl -c',
         artifactType: 'Validated Perl 5 Source',
+        artifactFileName: 'script.pl',
         outputBytes: Buffer.byteLength(source, 'utf8'),
         sha256,
+        digestAlgorithm: 'sha256',
         durationMs: Number((performance.now() - start).toFixed(2)),
         stderr: sanitizeTmpPath(stderr, tmpDir).trim(),
+        note: 'Syntax checked with perl -c; compile-time BEGIN/CHECK/UNITCHECK blocks are refused for safe static verification.',
       });
       return;
     }
@@ -355,6 +373,7 @@ app.post('/api/compile-native', async (req, res) => {
       tool: null,
       message: `No host compiler installed in this container for "${languageId}". Use Valdevra Core inspection or install the official toolchain.`,
       sha256,
+      digestAlgorithm: 'sha256',
     });
   } catch (err) {
     const execErr = err as { stderr?: string; message?: string };
@@ -367,6 +386,7 @@ app.post('/api/compile-native', async (req, res) => {
       error: cleanErr,
       durationMs: Number((performance.now() - start).toFixed(2)),
       sha256,
+      digestAlgorithm: 'sha256',
     });
   } finally {
     await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => undefined);

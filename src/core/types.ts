@@ -30,7 +30,8 @@ export type ExecutionModel =
   | 'Lua VM'
   | 'Perl Runtime'
   | 'R Runtime'
-  | 'Web Document / Data';
+  | 'Web Document / Data'
+  | 'Unsupported';
 
 export type TargetOS =
   | 'web'
@@ -41,7 +42,7 @@ export type TargetOS =
   | 'ios'
   | 'wasm';
 
-export type TargetArch = 'js' | 'x64' | 'arm64' | 'wasm32' | 'jvm' | 'clr' | 'beam' | 'script';
+export type TargetArch = 'js' | 'x64' | 'arm64' | 'wasm32' | 'jvm' | 'clr' | 'beam' | 'script' | 'unknown';
 
 export type AppProfile =
   | 'web-app'
@@ -338,4 +339,24 @@ export interface CliCommandOutput {
   exitCode: number;
   lines: string[];
   json?: unknown;
+}
+
+export interface BackendDescriptor {
+  id: string;
+  name: string;
+  strategy: ImplementationStrategy;
+  sourceLanguages: string[];
+  languageVersions: string[];
+  targetOs: TargetOS[];
+  outputFormats: string[];
+  runtimeRequirement: string;
+  sdkRequirements: string[];
+  toolchain: string;
+  toolchainBinary?: string;
+  architectures: TargetArch[];
+  abis: string[];
+  optimizationFeatures: string[];
+  debugSupport: string;
+  crossCompilation: boolean;
+  limitations: string[];
 }

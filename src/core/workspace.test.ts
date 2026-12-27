@@ -32,6 +32,8 @@ test('inferLanguageFromFileName detects web, native, and scripting languages acc
   assert.equal(inferLanguageFromFileName('scripts/run.py').group, 'scripting');
   assert.equal(inferLanguageFromFileName('ios/View.swift').defaultTarget, 'ios-arm64');
   assert.equal(inferLanguageFromFileName('analytics/stats.R').languageId, 'r');
+  assert.equal(inferLanguageFromFileName('config/mod.cts').languageId, 'typescript');
+  assert.equal(inferLanguageFromFileName('config/mod.cjs').languageId, 'javascript');
 });
 
 test('createStarterContent produces valid language-appropriate code', () => {
@@ -104,4 +106,22 @@ test('parseWorkspaceSnapshot rejects invalid JSON, wrong schema, and traversal p
     files: [{ fileName: 'src/.env', content: 'SECRET=1' }],
   });
   assert.match(parseWorkspaceSnapshot(nestedHidden).error ?? '', /unsafe file path/);
+  const badChars = JSON.stringify({
+    schema: 'valdevra.workspace.v1',
+    files: [{ fileName: 'src/<script>.ts', content: 'x' }],
+  });
+  assert.match(parseWorkspaceSnapshot(badChars).error ?? '', /unsafe file path/);
+  const oversized = JSON.stringify({
+    schema: 'valdevra.workspace.v1',
+    files: [{ fileName: 'src/huge.ts', content: 'a'.repeat(512_001) }],
+  });
+  assert.match(parseWorkspaceSnapshot(oversized).error ?? '', /512 KB/);
+  const unknownTarget = parseWorkspaceSnapshot(
+    JSON.stringify({
+      schema: 'valdevra.workspace.v1',
+      files: [{ fileName: 'src/app.rs', languageId: 'rust', defaultTarget: 'mars-riscv', content: 'fn main() {}' }],
+    })
+  );
+  assert.equal(unknownTarget.ok, true);
+  assert.equal(unknownTarget.files?.[0]?.defaultTarget, 'linux-x64');
 });

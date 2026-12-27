@@ -1,0 +1,1293 @@
+VALDEVRA
+CROSS-PLATFORM COMPILER
+MASTER ENGINEERING SPECIFICATION
+Native Multi-Language Compilation · Cross-Platform Export · Unified Build Ecosystem
+Organization: Valdevra Studio
+Official Product: Valdevra Cross-Platform Compiler
+CLI: cpc
+Architecture: Independent, modular, zero-mandatory-third-party-runtime-dependency compiler platform
+Intermediate Representation: VUIR — Valdevra Universal Intermediate Representation
+First Production Target: Web
+Required Programming Languages: 20
+Required Operating Systems: Windows, Linux, macOS, Android, iOS
+Official brand statement:
+ONE COMPILER. TWENTY LANGUAGES. NATIVE COMPILATION. FIVE MAJOR OPERATING SYSTEMS. ONE UNIFIED DEVELOPMENT ECOSYSTEM.
+
+PART I — PRODUCT VISION AND ENGINEERING RULES
+1. MISSION
+Build Valdevra Cross-Platform Compiler as a professional, independent compiler and application build ecosystem.
+The product must allow developers to work with 20 programming languages through one consistent compiler interface, project system, build engine, diagnostics system, optimization system, and export workflow.
+The compiler must support genuine language-specific compilation and produce the appropriate native artifacts for each supported language and target.
+It must provide:
+Language-native compilation.
+Native machine-code compilation where supported.
+Virtual-machine bytecode compilation.
+Runtime-aware application packaging.
+Web compilation.
+Desktop application export.
+Mobile application export.
+Cross-compilation.
+WebAssembly and WASI integration.
+Native platform integrations.
+Multi-language projects.
+Unified diagnostics.
+Unified build orchestration.
+Plugin-based extensibility.
+The objective is not to create an artificial universal language or force all languages to use the same backend.
+The objective is to provide one professional compiler platform that coordinates the correct compilation technology for each language and target.
+2. NON-NEGOTIABLE ENGINEERING PRINCIPLES
+Every implementation must follow these eight principles.
+2.1 Lightweight
+Small essential core.
+Minimal mandatory infrastructure.
+Efficient memory consumption.
+Modular components.
+Lazy loading of optional integrations.
+Incremental compilation.
+Efficient caching.
+Fast startup.
+No unnecessary abstraction.
+2.2 Independent
+Independent repository.
+Independent source code.
+Independent compiler engine.
+Independent public API.
+Independent CLI.
+Independent configuration.
+Independent release cycle.
+No dependency on Valdevra.js.
+Zero mandatory third-party runtime dependencies in the essential core.
+2.3 Compatible
+Preserve language semantics.
+Respect language versions.
+Respect runtime versions.
+Respect platform APIs.
+Respect architecture and ABI requirements.
+Maintain explicit compatibility matrices.
+Detect incompatible configurations before compilation.
+2.4 Professional
+Clean architecture.
+Strong contracts.
+Comprehensive documentation.
+Automated testing.
+CI/CD.
+Maintainable source code.
+Stable APIs.
+Versioned specifications.
+2.5 Performance
+Efficient compilation.
+Parallel processing where safe.
+Incremental builds.
+Dependency-aware caching.
+Efficient transformations.
+Backend-specific optimization.
+Measured performance improvements.
+2.6 Secure
+Safe source inspection.
+Plugin isolation.
+Permission-controlled execution.
+Filesystem protection.
+Safe subprocess handling.
+Dependency integrity.
+Artifact verification.
+Supply-chain security.
+2.7 Fast
+Fast CLI.
+Fast project initialization.
+Fast development workflows.
+Fast incremental compilation.
+Responsive diagnostics.
+Efficient build orchestration.
+2.8 Stability
+Semantic versioning.
+Backward compatibility.
+Regression testing.
+Reproducible builds.
+Stable plugin interfaces.
+Controlled deprecations.
+Long-term support strategy.
+No feature may be considered production-ready merely because it has been implemented in a demonstration.
+
+PART II — INDEPENDENT COMPILER FOUNDATION
+3. ZERO-MANDATORY-DEPENDENCY CORE
+The essential compiler core and distribution must have zero mandatory third-party runtime dependencies.
+Internally implement essential infrastructure wherever technically appropriate:
+Compiler orchestration.
+Configuration.
+Diagnostics.
+AST infrastructure.
+Semantic interfaces.
+Type-analysis interfaces.
+VUIR.
+Transformation interfaces.
+Optimization orchestration.
+Module graph.
+Dependency graph.
+Cache engine.
+Build orchestration.
+Artifact management.
+CLI.
+Plugin registry.
+Backend registry.
+The core must be capable of starting, inspecting configuration, displaying diagnostics, and performing its internally implemented functions offline.
+3.1 External toolchains are not core dependencies
+Native compilation may require official external compilers, runtimes, SDKs, linkers, assemblers, or platform-specific tools.
+These must be integrated through optional, isolated adapters.
+Examples:
+CPython.
+PHP runtime.
+Java JDK.
+Kotlin compiler.
+.NET SDK.
+Go toolchain.
+Rust toolchain.
+LLVM and Clang.
+C and C++ toolchains.
+Swift toolchain.
+Dart SDK.
+Ruby runtime.
+Elixir and Erlang toolchains.
+Lua runtime.
+Perl runtime.
+R runtime.
+Android SDK and NDK.
+Apple Xcode and SDKs.
+Do not falsely promise that native artifacts can be produced without the required target tools.
+3.2 Dependency policy
+For every dependency, classify it as:
+Essential internal implementation.
+Optional integration.
+Development-only dependency.
+Testing-only dependency.
+External target toolchain.
+Runtime requirement of the generated application.
+Audit direct and transitive dependencies.
+Verify that disabling optional integrations does not break the essential compiler core.
+
+4. COMPILER SYSTEM ARCHITECTURE
+Design the product as a compiler platform composed of independent, interoperable subsystems.
+Required subsystems:
+Compiler Core.
+Compiler Driver.
+Public Compiler API.
+Language Frontend Registry.
+Language Semantic Infrastructure.
+VUIR Engine.
+Language-Specific IR Infrastructure.
+Transformation Engine.
+Optimization Engine.
+Backend Registry.
+Toolchain Adapter System.
+Runtime Adapter System.
+Target Platform Registry.
+Native Export Engine.
+Module and Dependency Graph.
+Build Engine.
+Artifact Manager.
+Diagnostics Engine.
+Plugin System.
+CLI.
+Testing Framework.
+Benchmarking Infrastructure.
+Documentation and Compatibility Database.
+Each subsystem must have:
+Defined responsibilities.
+Public or internal interfaces.
+Versioning requirements.
+Error-handling rules.
+Tests.
+Documentation.
+Security requirements.
+Avoid circular dependencies.
+Use dependency injection and capability-based interfaces where appropriate.
+The compiler core must not depend on specific language implementations.
+
+PART III — THE TWENTY LANGUAGE ECOSYSTEM
+5. OFFICIAL LANGUAGE MATRIX
+All 20 languages are required product targets.
+#
+Language
+Primary execution model
+1
+TypeScript
+JavaScript runtime
+2
+JavaScript
+Browser / Node.js
+3
+PHP
+PHP CLI / PHP-FPM
+4
+Python
+CPython
+5
+Java
+JVM
+6
+C#
+.NET
+7
+Go
+Native executable
+8
+Rust
+Native / WebAssembly
+9
+Ruby
+Ruby runtime
+10
+Kotlin
+JVM / Kotlin Native
+11
+Swift
+Native platform toolchains
+12
+Dart
+Dart runtime / AOT / Flutter
+13
+C
+Native machine code
+14
+C++
+Native machine code
+15
+Scala
+JVM
+16
+Elixir
+BEAM
+17
+Erlang
+BEAM
+18
+Lua
+Lua VM
+19
+Perl
+Perl runtime
+20
+R
+R runtime
+
+HTML, CSS, and JSON are additional Web document and data frontends. They do not count toward the 20 programming languages.
+6. LANGUAGE IMPLEMENTATION CONTRACT
+Every language integration must declare:
+Language identity.
+Language versions.
+Source file formats.
+Frontend implementation.
+Parser implementation.
+Semantic-analysis strategy.
+Type-analysis strategy where applicable.
+Dependency resolution.
+Native compilation strategy.
+Backend.
+Runtime.
+Toolchain.
+Supported targets.
+Output artifacts.
+Debugging capabilities.
+Known limitations.
+Each integration must provide a stable interface to the compiler driver.
+6.1 Two implementation strategies
+Support two legitimate strategies.
+Strategy A — Valdevra-managed frontend and backend
+Use where the compiler genuinely implements the relevant language frontend, semantic infrastructure, transformations, and backend.
+Strategy B — Official compiler integration
+Use the official compiler or a mature compatible compiler through an isolated adapter.
+Valdevra must still manage:
+Project discovery.
+Configuration.
+Dependency graph.
+Target selection.
+Toolchain discovery.
+Build orchestration.
+Diagnostics normalization.
+Artifact management.
+Compatibility checks.
+Export workflow.
+Do not reimplement a mature language compiler merely to claim that the compiler owns every internal compiler stage.
+A hybrid implementation is allowed when it is technically superior.
+6.2 Native correctness
+Do not replace a language's actual semantics with simplified approximations.
+Preserve features such as:
+Rust ownership and borrowing.
+C and C++ memory and ABI behavior.
+Java and C# type systems.
+Kotlin null safety and coroutines.
+Swift protocols and concurrency.
+Python dynamic semantics.
+Ruby blocks and metaprogramming.
+Elixir and Erlang concurrency and macros.
+Scala type-system behavior.
+Use official compiler validation wherever possible.
+
+7. LANGUAGE-SPECIFIC REQUIREMENTS
+TypeScript
+Parsing.
+Type checking.
+Semantic diagnostics.
+Module resolution.
+JavaScript generation.
+Declaration generation.
+Source maps.
+Browser and Node.js compatibility.
+Incremental compilation.
+Do not describe TypeScript output as native machine code merely because JavaScript executes on a runtime.
+JavaScript
+ECMAScript parsing.
+Module graph.
+Syntax transformations.
+Tree shaking.
+Dead-code elimination.
+Minification.
+Code splitting.
+Dynamic imports.
+Source maps.
+Browser and Node.js targets.
+PHP
+PHP frontend.
+Namespaces.
+Classes.
+Interfaces.
+Traits.
+Attributes.
+Supported type declarations.
+Dependency analysis.
+Valid PHP output.
+Composer integration.
+CLI and FPM runtime compatibility.
+Runtime testing.
+Never disguise JavaScript as PHP.
+Python
+Python syntax and semantics.
+Scope resolution.
+Imports.
+Runtime compatibility.
+Type-analysis integration where supported.
+CPython source and bytecode workflows.
+Packaging.
+Runtime diagnostics.
+Do not describe Python source or CPython bytecode as standalone native machine-code executables.
+Java
+Java language support.
+Semantic analysis.
+Type checking.
+Generics.
+Annotation processing compatibility.
+Module resolution.
+JVM bytecode.
+Class files.
+JAR packaging.
+Debugging metadata.
+JVM version compatibility.
+C#
+C# language support.
+Semantic analysis.
+Type checking.
+Generics.
+Language-version compatibility.
+.NET integration.
+IL and assembly output.
+Runtime compatibility.
+Native AOT where supported.
+Go
+Go frontend integration.
+Type checking.
+Package and module resolution.
+Generics.
+Native compilation.
+Linking.
+Cross-compilation.
+Executable generation.
+Architecture and OS compatibility.
+Rust
+Rust frontend integration.
+Ownership and borrowing semantics.
+Lifetimes.
+Traits.
+Macros.
+Cargo integration.
+Native compilation.
+Linking.
+WebAssembly.
+Debugging metadata.
+Cross-compilation.
+Ruby
+Parsing.
+Semantic analysis.
+Scope handling.
+Classes and modules.
+Blocks.
+Runtime compatibility.
+Native Ruby source and packaging.
+Kotlin
+Kotlin language support.
+Null safety.
+Coroutines.
+JVM compilation.
+Kotlin Native.
+Java interoperability.
+Android integration.
+Supported native targets.
+Swift
+Swift language support.
+Type system.
+Protocols.
+Generics.
+Concurrency.
+Native code generation through supported toolchains.
+Apple platform integration.
+Supported non-Apple targets where validated.
+Dart
+Dart syntax and semantics.
+Type system.
+Async and isolates.
+Runtime integration.
+Native AOT.
+JavaScript compilation.
+Flutter integration.
+Application packaging.
+C
+Preprocessor.
+Syntax and semantic analysis.
+Type checking.
+ABI.
+Object generation.
+Assembly generation.
+Linking.
+Cross-compilation.
+Debugging information.
+C++
+C++ frontend integration.
+Templates.
+Classes.
+Inheritance.
+Overloading.
+Standard-library compatibility.
+ABI.
+Object generation.
+Linking.
+Cross-compilation.
+Debugging information.
+Scala
+Scala language support.
+Type-system integration.
+Pattern matching.
+Functional transformations.
+JVM bytecode.
+Java interoperability.
+JAR packaging.
+Elixir
+Parsing.
+Semantic analysis.
+Macros.
+Modules.
+BEAM integration.
+Erlang interoperability.
+Runtime compatibility.
+Release packaging.
+Erlang
+Parsing.
+Semantic analysis.
+Modules.
+OTP integration.
+BEAM compilation.
+Runtime compatibility.
+Release packaging.
+Lua
+Parsing.
+Semantic analysis.
+Scope resolution.
+Runtime-version compatibility.
+Lua source generation.
+Bytecode integration where supported.
+Perl
+Parsing.
+Semantic analysis.
+Scope resolution.
+Module resolution.
+Runtime compatibility.
+Source generation and packaging.
+R
+Parsing.
+Expression handling.
+Semantic analysis.
+Package resolution.
+Runtime compatibility.
+R source generation.
+Package and application packaging.
+
+PART IV — INTERMEDIATE REPRESENTATION AND BACKENDS
+8. VUIR — VALDEVRA UNIVERSAL INTERMEDIATE REPRESENTATION
+VUIR must be a versioned, serializable, inspectable intermediate representation.
+Support:
+Typed nodes.
+Source locations.
+Symbols.
+Scopes.
+Functions.
+Classes.
+Expressions.
+Statements.
+Control flow.
+Type metadata.
+Dependencies.
+Modules.
+Runtime metadata.
+Target metadata.
+Language extensions.
+Implement:
+Schema validation.
+Serialization.
+Deserialization.
+Transformation interfaces.
+Optimization interfaces.
+Version compatibility.
+Debugging metadata.
+Inspection tools.
+8.1 Do not force universal lowering
+VUIR must not erase important language semantics.
+Support language-specific IR extensions and specialized compilation stages.
+Some languages will require their official compiler's own IR and optimization passes.
+Some native backends may require a lower-level representation such as LLVM IR or another target-specific representation.
+VUIR is the common integration and analysis layer, not a requirement that every language must be flattened into identical low-level instructions.
+9. BACKEND SYSTEM
+Create an extensible backend registry.
+Each backend must declare:
+Source languages.
+Language versions.
+Target environments.
+Output formats.
+Runtime requirements.
+SDK requirements.
+Toolchain requirements.
+Architecture support.
+ABI requirements.
+Optimization features.
+Debugging support.
+Cross-compilation capabilities.
+Known limitations.
+Backend selection must be capability-based.
+The compiler must reject invalid language/backend/target combinations before starting an expensive build.
+
+PART V — NATIVE CROSS-PLATFORM EXPORT
+10. UNIFIED NATIVE EXPORT ENGINE
+Create a dedicated export engine.
+It must transform a validated project build into a target-specific application artifact using the correct backend, toolchain, runtime, SDK, and packaging workflow.
+The engine must determine:
+Project type.
+Source languages.
+Language versions.
+Entry points.
+Application type.
+Target OS.
+Target architecture.
+CPU requirements.
+ABI.
+Runtime.
+Backend.
+Toolchain.
+SDK.
+System libraries.
+Linker.
+Application metadata.
+Platform APIs.
+Packaging.
+Signing.
+Distribution requirements.
+The export engine must provide a clear build plan before executing the export.
+11. WINDOWS
+Support validated targets including x64 and ARM64.
+Generate where supported:
+EXE.
+DLL.
+Static libraries.
+Dynamic libraries.
+Native application packages.
+Desktop bundles.
+Support Windows API integration, filesystem, networking, native libraries, process management, application lifecycle, debugging, signing, and packaging.
+12. LINUX
+Support validated architectures including x64 and ARM64.
+Generate where supported:
+ELF executables.
+Shared libraries.
+Static libraries.
+DEB.
+RPM.
+AppImage.
+Other supported package formats.
+Validate:
+libc compatibility.
+System libraries.
+Architecture.
+ABI.
+Distribution compatibility.
+Runtime requirements.
+13. MACOS
+Support Apple Silicon and Intel targets where available.
+Generate:
+Mach-O executables.
+Frameworks.
+Dynamic libraries.
+.app bundles.
+Supported distribution artifacts.
+Support Apple SDK integration, frameworks, entitlements, signing, notarization workflows, debugging, and packaging.
+14. ANDROID
+Support validated Android architectures, including ARM64.
+Generate where supported:
+APK.
+AAB.
+Native shared libraries.
+Application resources.
+Platform manifests.
+Supporting assets.
+Integrate:
+Android SDK.
+Android NDK.
+JVM and DEX toolchains.
+JNI.
+Kotlin.
+Java.
+Native libraries.
+Application lifecycle.
+Permissions.
+Signing.
+Debug and release configurations.
+15. IOS
+Support validated device and simulator targets.
+Generate where supported:
+iOS application builds.
+IPA artifacts.
+Native frameworks.
+Supporting resources.
+Integrate:
+Apple SDKs.
+Swift toolchain.
+Supported Objective-C interoperability.
+Apple frameworks.
+Provisioning.
+Signing.
+Entitlements.
+Device and simulator targets.
+Debug and release builds.
+Do not claim official iOS export without the required Apple toolchain, SDK, and signing workflow.
+16. TARGET CAPABILITY VALIDATION
+Do not assume that all 20 languages can target all five operating systems directly.
+Create a compatibility registry using:
+Language × Language Version × Backend × Target OS × Architecture × ABI × Runtime × SDK × Toolchain.
+Each combination must have one of these statuses:
+Planned.
+Experimental.
+Supported.
+Production Ready.
+Unsupported.
+Every status must be backed by implementation evidence.
+For unsupported combinations, explain the reason and provide an alternative only when it is technically valid.
+Never silently replace a native target with an unrelated runtime.
+
+PART VI — MULTI-LANGUAGE APPLICATIONS
+17. CROSS-LANGUAGE INTEROPERABILITY
+A professional multi-language compiler must support projects containing more than one programming language.
+Implement explicit interoperability mechanisms:
+Foreign Function Interfaces.
+Native library linking.
+C ABI interoperability.
+JNI where appropriate.
+.NET interoperability where supported.
+JavaScript interoperability.
+WebAssembly interoperability.
+Platform-specific bindings.
+Shared data structures.
+Memory ownership rules.
+Calling conventions.
+Error propagation.
+Runtime boundary validation.
+Support language combinations only when their interoperability model is defined and tested.
+Do not imply that different language runtimes can share memory, exceptions, objects, or threads automatically.
+Provide a documented boundary contract for every supported language integration.
+18. APPLICATION PROFILES
+Support distinct build profiles for:
+Web applications.
+Backend applications.
+Desktop applications.
+Mobile applications.
+Native command-line applications.
+Shared libraries.
+WebAssembly applications.
+Container applications.
+Do not confuse native compilation with native user-interface implementation.
+A Web UI is not automatically a native mobile UI.
+Where a shared UI abstraction is offered, document its rendering, lifecycle, accessibility, API, and platform limitations.
+
+PART VII — WEB-FIRST IMPLEMENTATION
+19. FIRST PRODUCTION MILESTONE
+Web is the first complete compiler target.
+Initial support:
+JavaScript.
+TypeScript.
+HTML.
+CSS.
+JSON.
+PHP.
+Implement:
+Frontend compilation
+Parsing.
+Semantic analysis.
+Type checking.
+Module resolution.
+Transformations.
+Diagnostics.
+Source maps.
+Web bundling
+Module graph.
+Dependency resolution.
+Multi-entry builds.
+Code splitting.
+Dynamic imports.
+Shared chunks.
+Circular dependency detection.
+Tree shaking.
+Dead-code elimination.
+Minification.
+Asset pipeline
+Images.
+SVG.
+Fonts.
+Audio.
+Video.
+JSON.
+Manifests.
+Icons.
+Content hashing.
+Compression.
+Cache invalidation.
+Asset rewriting.
+CSS pipeline
+CSS parsing.
+CSS modules.
+Sass and SCSS integrations.
+Less integrations.
+PostCSS-compatible transformations.
+Prefixing.
+Minification.
+Safe dead CSS elimination.
+Source maps.
+HTML pipeline
+HTML5 parsing.
+Template processing.
+Semantic validation.
+Accessibility diagnostics.
+SEO diagnostics.
+Asset injection.
+Rendering
+CSR.
+SSR.
+SSG.
+ISR where appropriate.
+Streaming where supported.
+Hydration.
+Progressive enhancement.
+Islands where supported.
+Full-stack functionality
+HTTP.
+REST.
+GraphQL.
+RPC.
+Middleware.
+Routing.
+Authentication.
+Authorization.
+Sessions.
+Cookies.
+Validation.
+Error handling.
+Logging.
+Caching.
+Rate limiting.
+Queues.
+WebSockets.
+WebRTC where supported.
+Development experience
+Development server.
+File watching.
+HMR where supported.
+Live reload.
+Incremental builds.
+Diagnostic overlays.
+Source maps.
+Proxy.
+Environment configuration.
+HTTPS.
+Multi-target builds.
+Advanced Web capabilities
+PWA.
+Service workers.
+Offline behavior.
+Browser workers.
+WebAssembly.
+WASI where appropriate.
+Internationalization.
+Localization.
+Accessibility.
+Responsive design.
+The Web Compiler must operate without Valdevra.js.
+
+PART VIII — TOOLCHAINS, PACKAGING AND DISTRIBUTION
+20. TOOLCHAIN MANAGER
+Implement discovery and validation for installed tools.
+It must:
+Detect available toolchains.
+Identify versions.
+Verify compatibility.
+Locate SDKs.
+Validate linkers.
+Validate system libraries.
+Detect missing dependencies.
+Produce actionable diagnostics.
+Support multiple versions.
+Support isolated configurations.
+Avoid modifying the environment without consent.
+Never silently download, install, or execute a toolchain.
+21. PACKAGE AND DEPENDENCY MANAGEMENT
+Integrate optionally with relevant ecosystems:
+npm.
+pnpm.
+Yarn.
+Composer.
+Cargo.
+Maven.
+Gradle.
+NuGet.
+Go modules.
+RubyGems.
+Hex.
+Pub.
+CRAN.
+Other relevant language ecosystems.
+Support:
+Lockfile awareness.
+Dependency graph.
+Integrity validation.
+Version resolution.
+Workspace support where appropriate.
+Monorepos.
+Reproducible dependency resolution.
+Security auditing.
+Do not replace established ecosystem package managers without a demonstrated technical reason.
+22. ARTIFACT MANAGEMENT
+Every build must produce an artifact manifest.
+The manifest must record:
+Project identity.
+Build identity.
+Source revision where available.
+Compiler version.
+Language versions.
+Backend versions.
+Toolchain versions.
+Target OS.
+Target architecture.
+ABI.
+Runtime requirements.
+SDK requirements.
+Output artifact types.
+Build configuration.
+Dependency information.
+Debug information.
+Signing status where applicable.
+Build provenance.
+Provide deterministic artifact locations and clear error reporting.
+
+PART IX — CLI AND PUBLIC API
+23. OFFICIAL CLI
+Product command:
+cpc
+Required commands:
+cpc init
+cpc create
+cpc languages
+cpc targets
+cpc compile
+cpc build
+cpc dev
+cpc check
+cpc test
+cpc analyze
+cpc inspect
+cpc doctor
+cpc clean
+cpc plugins
+cpc toolchains
+cpc export
+cpc deploy
+Conceptual examples:
+cpc compile --language rust --target linux-x64
+
+cpc compile --language java --target jvm
+
+cpc compile --language php --target php-cli
+
+cpc export --target windows-x64
+
+cpc export --target android-arm64
+
+cpc export --target ios-arm64
+
+cpc export --target macos-arm64
+
+cpc export --target linux-x64
+These are proposed interfaces. Implement and document the actual command behavior.
+24. PUBLIC PROGRAMMATIC API
+Provide stable APIs for:
+Compiler initialization.
+Project loading.
+Configuration.
+Language discovery.
+Target discovery.
+Toolchain discovery.
+Backend selection.
+Compilation.
+Export.
+Diagnostics.
+Build results.
+Artifact access.
+Plugin registration.
+Incremental compilation.
+Build cancellation.
+Build reporting.
+Define clear synchronous and asynchronous API behavior.
+Provide typed results and structured errors where appropriate.
+Maintain API compatibility across supported releases.
+
+PART X — PLUGINS AND FRAMEWORK INTEGRATION
+25. PLUGIN SYSTEM
+Support plugins for:
+Languages.
+Parsers.
+Semantic analyzers.
+Type analyzers.
+VUIR transformations.
+Optimizers.
+Native backends.
+Runtime adapters.
+Toolchains.
+Platform targets.
+Asset processors.
+Framework integrations.
+Testing.
+Deployment.
+Each plugin must provide:
+Manifest.
+Version.
+Compatibility.
+Capabilities.
+Permissions.
+Lifecycle.
+Diagnostics.
+Isolation.
+Security validation.
+The compiler must remain functional without third-party plugins.
+Treat plugins as untrusted code.
+Do not load plugins with unrestricted privileges by default.
+26. VALDEVRA.JS INTEGRATION
+Provide the separate optional official adapter:
+@valdevra/cpc-valdevra-adapter
+Support:
+Framework detection.
+Project configuration.
+Components.
+Modules.
+Routing.
+Rendering.
+Assets.
+Development workflows.
+Production builds.
+Diagnostics.
+Compatibility validation.
+Inspect the actual Valdevra.js repository and public interfaces before implementation.
+The compiler core must never import or depend on Valdevra.js.
+Both products must be independently installable, testable, buildable, and releasable.
+
+PART XI — SECURITY, PERFORMANCE AND QUALITY
+27. SECURITY
+Implement:
+Safe source inspection.
+Filesystem permissions.
+Path traversal prevention.
+Safe subprocess handling.
+Toolchain validation.
+Plugin sandboxing.
+Dependency integrity.
+Secret protection.
+Artifact integrity.
+SBOM generation.
+Build provenance.
+Secure temporary directories.
+Untrusted-input validation.
+Do not execute arbitrary application code merely to analyze it.
+Require explicit permissions for actions that modify environments, install tools, execute builds, or access external resources.
+28. PERFORMANCE
+Optimize:
+Startup.
+Parsing.
+Semantic analysis.
+Module resolution.
+VUIR transformations.
+Backend execution.
+Code generation.
+Linking orchestration.
+Asset processing.
+Cache efficiency.
+Memory consumption.
+Incremental builds.
+Multi-target builds.
+Benchmark every language and backend independently.
+Never publish unsupported performance claims.
+29. DEBUGGING AND DIAGNOSTICS
+Support:
+Syntax errors.
+Semantic errors.
+Type errors.
+Import errors.
+Runtime incompatibilities.
+Target incompatibilities.
+Toolchain errors.
+Linking errors.
+Packaging errors.
+Plugin errors.
+Security warnings.
+Performance warnings.
+Provide:
+Source locations.
+Error codes.
+Severity.
+Explanations.
+Related diagnostics.
+Suggested corrections when reliable.
+Stack traces.
+Source maps.
+Native debug metadata.
+Appropriate debugger integration.
+30. TESTING FRAMEWORK
+Every language integration must have dedicated tests.
+Required coverage:
+Lexer and parser.
+AST.
+Semantic analysis.
+Type analysis.
+Dependency resolution.
+VUIR.
+Transformations.
+Native generation.
+Toolchain invocation.
+Linking.
+Packaging.
+Runtime execution.
+Compatibility.
+Diagnostics.
+Debugging.
+Security.
+Performance.
+Reproducibility.
+Every target integration must be tested in its appropriate execution environment.
+Use:
+Unit tests.
+Integration tests.
+Golden tests.
+Regression tests.
+Compatibility suites.
+Runtime tests.
+Cross-compilation tests.
+Browser tests.
+Native application tests.
+Emulator tests.
+Simulator tests.
+Performance benchmarks.
+
+PART XII — SUPPORT STATUS AND RELEASE QUALITY
+31. DEFINITION OF SUPPORT
+Use five explicit statuses:
+Planned: Architecture and requirements documented, implementation not complete.
+Experimental: Partial implementation available, limitations documented, not production-supported.
+Supported: Defined compilation scope passes required functional tests.
+Production Ready: Complete declared scope passes acceptance, security, compatibility, runtime, and release tests.
+Unsupported: No verified implementation exists for the requested combination.
+A language being supported on one target does not imply support on every target.
+A backend being installed does not prove that the target application works.
+A successful compilation does not prove successful installation or execution.
+32. RELEASE GATES
+A release must pass:
+Core dependency audit.
+API compatibility tests.
+Language regression tests.
+Backend tests.
+Toolchain validation.
+Platform tests.
+Security checks.
+Performance benchmarks.
+Reproducibility checks.
+Documentation review.
+Artifact validation.
+Release packaging.
+Do not invent test results.
+Do not report an export as successful until the artifact is verified.
+Do not report an application as working until its execution has been tested.
+
+PART XIII — IMPLEMENTATION ROADMAP
+33. DEVELOPMENT PHASES
+Phase 0 — Audit and architecture
+Inspect repositories.
+Audit dependencies.
+Audit existing implementations.
+Identify available toolchains.
+Establish technical requirements.
+Establish architecture contracts.
+Define compatibility matrices.
+Define acceptance tests.
+Phase 1 — Compiler foundation
+Core.
+Driver.
+Public API.
+Configuration.
+Diagnostics.
+AST infrastructure.
+VUIR.
+Module graph.
+Backend registry.
+Toolchain interfaces.
+Testing infrastructure.
+Phase 2 — Initial Web frontends
+JavaScript.
+TypeScript.
+HTML.
+CSS.
+JSON.
+Phase 3 — Web compiler
+Module graph.
+Bundler.
+Asset pipeline.
+Development server.
+Incremental builds.
+Optimization.
+Source maps.
+Production artifacts.
+Phase 4 — PHP
+PHP frontend.
+Semantic analysis.
+PHP application output.
+Composer integration.
+PHP CLI testing.
+PHP-FPM compatibility.
+Phase 5 — Valdevra.js adapter
+Actual framework inspection.
+Public API integration.
+Project detection.
+Real application compilation.
+Integration testing.
+Phase 6 — Native language integrations
+C.
+C++.
+Rust.
+Go.
+Java.
+C#.
+Python.
+Phase 7 — Additional languages
+Kotlin.
+Swift.
+Dart.
+Ruby.
+Scala.
+Elixir.
+Erlang.
+Lua.
+Perl.
+R.
+Phase 8 — Desktop export
+Windows.
+Linux.
+macOS.
+Phase 9 — Mobile export
+Android.
+iOS.
+Phase 10 — Production hardening
+Full compatibility validation.
+Security audits.
+Native execution testing.
+Performance benchmarks.
+Reproducibility.
+Documentation.
+Release engineering.
+Web must be the first complete production milestone.
+Do not attempt to implement all 20 language compilers and all five platform exporters simultaneously.
+
+PART XIV — FIRST EXECUTION PROTOCOL
+34. REQUIRED FIRST ACTION
+Start by examining the actual project and its existing implementations.
+Do not immediately generate a massive repository full of empty packages.
+Perform these steps:
+Inspect the compiler repository.
+Inspect the Valdevra.js repository independently.
+Identify existing code and reusable implementations.
+Audit mandatory dependencies.
+Define compiler-core boundaries.
+Define frontend contracts.
+Define VUIR and language-specific IR boundaries.
+Define backend contracts.
+Define toolchain adapter contracts.
+Define the language compatibility matrix.
+Define the five-platform target matrix.
+Define the first complete Web compilation milestone.
+Implement one working end-to-end pipeline.
+Run actual tests.
+Report verified results.
+Continue with the next implementation milestone.
+Required engineering reports
+After each major phase, report:
+What was inspected.
+What was implemented.
+What was reused.
+What dependencies were introduced.
+What tests passed.
+What tests failed.
+What remains incomplete.
+What toolchains are required.
+What targets are supported.
+What limitations remain.
+What should be implemented next.
+Do not claim access to repositories, files, tools, or execution environments that were not actually inspected or used.
+
+PART XV — FINAL PRODUCT REQUIREMENTS
+35. DEFINITION OF THE FINISHED PRODUCT
+Valdevra Cross-Platform Compiler must ultimately provide:
+20 genuine language integrations.
+Dedicated language-specific compilation strategies.
+Native language artifacts.
+Native VM artifacts.
+Native machine-code output wherever supported.
+Web compilation.
+Native desktop export.
+Native mobile export.
+Windows support.
+Linux support.
+macOS support.
+Android support.
+iOS support.
+Unified project management.
+Unified build orchestration.
+Unified diagnostics.
+Unified export engine.
+Cross-language interoperability.
+Optional official toolchain integrations.
+Secure plugin architecture.
+Reproducible builds.
+Professional documentation.
+Automated quality assurance.
+Independent Valdevra.js integration.
+The compiler must aim for native-equivalent application behavior, platform compatibility, performance, and development quality.
+Do not promise byte-for-byte identical output to another compiler or universal perfection.
+The correct standard is verified semantic correctness, valid native artifacts, compatible platform APIs, and reliable application execution.
+ONE COMPILER. TWENTY LANGUAGES. FIVE MAJOR OPERATING SYSTEMS. GENUINE NATIVE COMPILATION. PROFESSIONAL CROSS-PLATFORM DEVELOPMENT.
+VALDEVRA CROSS-PLATFORM COMPILER — BUILT BY VALDEVRA STUDIO.
+
+

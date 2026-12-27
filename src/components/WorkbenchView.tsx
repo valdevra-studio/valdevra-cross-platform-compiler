@@ -1220,17 +1220,47 @@ export function WorkbenchView({
 
                     <div className="space-y-1">
                       <p className="text-xs font-semibold text-[#0F172A] pb-1">Content-Hashed Bundle Assets</p>
-                      {webBundle.assets.map((asset) => (
-                        <div
-                          key={asset.emittedPath}
-                          className="flex items-center justify-between gap-3 py-2 border-b border-[#F1F5F9] text-xs font-mono"
-                        >
-                          <span className="text-[#0F172A] truncate">{asset.emittedPath}</span>
-                          <span className="text-[#64748B] shrink-0 tabular-nums" title="FNV-1a-256 (offline core digest)">
-                            {asset.bytes} B · fnv1a:{asset.sha256.slice(0, 8)}
-                          </span>
-                        </div>
-                      ))}
+                      {webBundle.assets.map((asset) => {
+                        const baseName = asset.emittedPath.replace(/^.*\//, '');
+                        const downloadInfo =
+                          asset.emittedPath === webBundle.hashedJsFile
+                            ? {
+                                name: baseName,
+                                content: `${webBundle.bundledJs}\n//# sourceMappingURL=${webBundle.hashedSourceMapFile.replace(/^.*\//, '')}\n`,
+                                mime: 'application/javascript',
+                              }
+                            : asset.emittedPath === webBundle.hashedSourceMapFile
+                            ? { name: baseName, content: webBundle.sourceMapJson, mime: 'application/json' }
+                            : asset.emittedPath === webBundle.hashedCssFile
+                            ? { name: baseName, content: webBundle.bundledCss, mime: 'text/css' }
+                            : asset.emittedPath === 'dist/bundle.html'
+                            ? { name: baseName, content: webBundle.bundleHtml, mime: 'text/html' }
+                            : null;
+                        return (
+                          <div
+                            key={asset.emittedPath}
+                            className="flex items-center justify-between gap-3 py-2 border-b border-[#F1F5F9] text-xs font-mono"
+                          >
+                            <span className="text-[#0F172A] truncate">{asset.emittedPath}</span>
+                            <div className="flex items-center gap-2.5 shrink-0">
+                              <span className="text-[#64748B] tabular-nums" title="FNV-1a-256 (offline core digest)">
+                                {asset.bytes} B · fnv1a:{asset.sha256.slice(0, 8)}
+                              </span>
+                              {downloadInfo && (
+                                <button
+                                  type="button"
+                                  onClick={() => downloadText(downloadInfo.name, downloadInfo.content, downloadInfo.mime)}
+                                  className="p-1 rounded text-[#64748B] hover:text-[#0F172A] hover:bg-[#F1F5F9] transition-colors"
+                                  title={`Download ${downloadInfo.name}`}
+                                  aria-label={`Download ${downloadInfo.name}`}
+                                >
+                                  <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
                     </div>
 
                     <div className="space-y-1">
