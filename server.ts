@@ -14,6 +14,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
+import { parseCompilerDiagnostics } from './src/core/adapters.ts';
 import { TOOLCHAIN_SPECS } from './src/core/registry.ts';
 import type { ToolchainStatus } from './src/core/types.ts';
 
@@ -284,6 +285,7 @@ app.post('/api/compile-native', async (req, res) => {
       const { stderr } = await execFileAsync(binPath, args, { timeout: 8000 });
       const binBuf = await fs.readFile(outBin);
       const binHash = createHash('sha256').update(binBuf).digest('hex');
+      const cleanStderr = sanitizeTmpPath(stderr, tmpDir).trim();
       res.json({
         verified: true,
         tool: compiler,
@@ -294,7 +296,8 @@ app.post('/api/compile-native', async (req, res) => {
         sha256: binHash,
         digestAlgorithm: 'sha256',
         durationMs: Number((performance.now() - start).toFixed(2)),
-        stderr: sanitizeTmpPath(stderr, tmpDir).trim(),
+        stderr: cleanStderr,
+        diagnostics: cleanStderr ? parseCompilerDiagnostics(compiler, cleanStderr, `entry.${ext}`) : [],
         note: 'Compiled natively to ELF64 without executing the resulting binary.',
       });
       return;
@@ -339,11 +342,18 @@ app.post('/api/compile-native', async (req, res) => {
         res.json({ verified: false, tool: null, message: 'perl not installed on host.', sha256, digestAlgorithm: 'sha256' });
         return;
       }
-      if (/^\s*(?:BEGIN|CHECK|UNITCHECK)\s*\{/m.test(source)) {
+      const perlNoComments = source.replace(/#[^\n]*/g, '');
+      const hasCompileTimeBlock = /(?:^|[;\s{}])(?:BEGIN|CHECK|UNITCHECK|INIT)\s*\{/.test(perlNoComments);
+      const hasUnsafeUse = Array.from(
+        perlNoComments.matchAll(/(?:^|[;\s{}])use\s+([A-Za-z0-9_:.]+)/g)
+      ).some((m) => !/^(?:strict|warnings|utf8|feature|constant|v?\d+(?:\.\d+)*)$/i.test(m[1]));
+      const hasRequire = /(?:^|[;\s{}])require\b/.test(perlNoComments);
+      if (hasCompileTimeBlock || hasUnsafeUse || hasRequire) {
         res.status(422).json({
           verified: false,
           tool: 'perl -c',
-          error: 'Refusing Perl compile-time execution block (BEGIN/CHECK/UNITCHECK) during static syntax verification.',
+          error:
+            'Refusing Perl compile-time execution block (BEGIN/CHECK/UNITCHECK/INIT), require, or non-pragma use statement during static syntax verification.',
           durationMs: Number((performance.now() - start).toFixed(2)),
           sha256,
           digestAlgorithm: 'sha256',
@@ -363,7 +373,7 @@ app.post('/api/compile-native', async (req, res) => {
         digestAlgorithm: 'sha256',
         durationMs: Number((performance.now() - start).toFixed(2)),
         stderr: sanitizeTmpPath(stderr, tmpDir).trim(),
-        note: 'Syntax checked with perl -c; compile-time BEGIN/CHECK/UNITCHECK blocks are refused for safe static verification.',
+        note: 'Syntax checked with perl -c; compile-time blocks, require, and non-pragma use statements are refused for safe static verification.',
       });
       return;
     }
@@ -380,10 +390,23 @@ app.post('/api/compile-native', async (req, res) => {
     const cleanErr = sanitizeTmpPath(execErr.stderr || execErr.message || 'Compilation failed.', tmpDir)
       .trim()
       .slice(0, 2000);
+    const parserTool =
+      languageId === 'c'
+        ? 'gcc'
+        : languageId === 'cpp'
+        ? 'g++'
+        : languageId === 'python'
+        ? 'python3'
+        : languageId === 'perl'
+        ? 'perl'
+        : languageId === 'typescript'
+        ? 'tsc'
+        : languageId;
     res.status(422).json({
       verified: false,
       tool: languageId,
       error: cleanErr,
+      diagnostics: parseCompilerDiagnostics(parserTool, cleanErr),
       durationMs: Number((performance.now() - start).toFixed(2)),
       sha256,
       digestAlgorithm: 'sha256',

@@ -34,6 +34,11 @@ test('inferLanguageFromFileName detects web, native, and scripting languages acc
   assert.equal(inferLanguageFromFileName('analytics/stats.R').languageId, 'r');
   assert.equal(inferLanguageFromFileName('config/mod.cts').languageId, 'typescript');
   assert.equal(inferLanguageFromFileName('config/mod.cjs').languageId, 'javascript');
+  assert.equal(inferLanguageFromFileName('views/home.phtml').languageId, 'php');
+  assert.equal(inferLanguageFromFileName('build.gradle.kts').languageId, 'kotlin');
+  assert.equal(inferLanguageFromFileName('stubs/api.pyi').languageId, 'python');
+  assert.equal(inferLanguageFromFileName('include/types.hrl').languageId, 'erlang');
+  assert.equal(inferLanguageFromFileName('lib/Helper.pm').languageId, 'perl');
 });
 
 test('createStarterContent produces valid language-appropriate code', () => {

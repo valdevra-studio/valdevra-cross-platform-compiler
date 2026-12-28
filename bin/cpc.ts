@@ -9,9 +9,15 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { bundleWebProject } from '../src/core/bundler';
-import { deterministicDigest, runCliCommand } from '../src/core/pipeline';
+import { inspectProjectEcosystems, isEcosystemManifestFile, type EcosystemFileInput, type EcosystemReport } from '../src/core/packages';
+import { compileSource, deterministicDigest, runCliCommand } from '../src/core/pipeline';
 import { COMPILER_VERSION, TOOLCHAIN_SPECS } from '../src/core/registry';
 import { SAMPLE_FILES } from '../src/core/samples';
+import { parseLanguageToVlir } from '../src/core/frontend_parsers';
+import { linkElf64Executable } from '../src/core/linker';
+import { emitNativeObject, type NativeArch, type NativeObjectFormat } from '../src/core/native';
+import { lowerVuirToVlir, optimizeVlir } from '../src/core/vlir';
+import { compileVuirToWasm } from '../src/core/wasm';
 import { createStarterContent, inferLanguageFromFileName } from '../src/core/workspace';
 import type { ToolchainStatus } from '../src/core/types';
 
@@ -218,7 +224,7 @@ const getCliFlag = (name: string): string | undefined => {
 };
 
 const primaryCmd = (filteredArgs[0] ?? 'help').toLowerCase();
-const needsProbe = ['doctor', 'toolchains', 'audit', 'sbom', 'export', 'deploy'].includes(primaryCmd);
+const needsProbe = ['doctor', 'toolchains', 'adapters', 'signing', 'audit', 'sbom', 'export', 'deploy'].includes(primaryCmd);
 
 const cwd = path.resolve(process.cwd());
 const collectWebFilesFromDir = (dirArg: string): {
@@ -293,17 +299,100 @@ const collectWebFilesFromDir = (dirArg: string): {
   return { projectDir, files, config };
 };
 
+const LOCKFILE_BASENAMES = new Set([
+  'package-lock.json',
+  'pnpm-lock.yaml',
+  'yarn.lock',
+  'bun.lock',
+  'bun.lockb',
+  'composer.lock',
+  'cargo.lock',
+  'go.sum',
+  'poetry.lock',
+  'uv.lock',
+  'pipfile.lock',
+  'gradle.lockfile',
+  'packages.lock.json',
+  'gemfile.lock',
+  'mix.lock',
+  'pubspec.lock',
+  'renv.lock',
+]);
+
+const collectEcosystemFilesFromDir = (dirArg: string): EcosystemFileInput[] => {
+  const projectDir = path.resolve(cwd, dirArg);
+  if (projectDir !== cwd && !projectDir.startsWith(cwd + path.sep)) {
+    console.error(`Refusing to inspect outside workspace root: "${dirArg}".`);
+    process.exit(1);
+  }
+  if (!fs.existsSync(projectDir)) {
+    console.error(`Project directory not found: "${dirArg}".`);
+    process.exit(1);
+  }
+  const projectStat = fs.lstatSync(projectDir);
+  if (!projectStat.isDirectory() || projectStat.isSymbolicLink()) {
+    console.error(`Refusing directory "${dirArg}": must be a regular non-symlink directory.`);
+    process.exit(1);
+  }
+  const found: EcosystemFileInput[] = [];
+  const SKIP_DIRS = new Set(['node_modules', 'dist', '.git', 'build', 'target']);
+  const walk = (dir: string, depth: number) => {
+    if (depth > 4 || found.length >= 100) return;
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (found.length >= 100) return;
+      if (entry.isSymbolicLink()) continue;
+      if (entry.name.startsWith('.') || SKIP_DIRS.has(entry.name)) continue;
+      const full = path.join(dir, entry.name);
+      if (!full.startsWith(projectDir + path.sep)) continue;
+      if (entry.isDirectory()) {
+        walk(full, depth + 1);
+      } else if (entry.isFile() && isEcosystemManifestFile(entry.name)) {
+        const rel = path.relative(projectDir, full).replace(/\\/g, '/');
+        const lower = entry.name.toLowerCase();
+        if (LOCKFILE_BASENAMES.has(lower)) {
+          found.push({ fileName: rel, content: '' });
+        } else {
+          const stat = fs.lstatSync(full);
+          if (stat.isSymbolicLink() || stat.size > 512_000) continue;
+          found.push({ fileName: rel, content: fs.readFileSync(full, 'utf8') });
+        }
+      }
+    }
+  };
+  walk(projectDir, 0);
+  return found;
+};
+
 let bundleSummary: Parameters<typeof runCliCommand>[1] extends infer C ? (C extends { bundleSummary?: infer B } ? B : undefined) : undefined;
 let verifySummary: Parameters<typeof runCliCommand>[1] extends infer C ? (C extends { verifySummary?: infer V } ? V : undefined) : undefined;
+let ecosystemReport: EcosystemReport | undefined;
 let sbomDependencies: string[] | undefined;
 let writtenFiles: string[] = [];
+if (primaryCmd === 'deps') {
+  const dirArg = getCliFlag('dir') ?? '.';
+  const ecoFiles = collectEcosystemFilesFromDir(dirArg);
+  ecosystemReport = inspectProjectEcosystems(ecoFiles);
+}
 if (primaryCmd === 'sbom') {
   const dirArg = getCliFlag('dir');
   if (dirArg) {
-    const loaded = collectWebFilesFromDir(dirArg);
-    const entryFile = getCliFlag('entry') ?? loaded.config.entry ?? 'src/app.ts';
-    const res = bundleWebProject(loaded.files, { entryFile, optimize: false });
-    sbomDependencies = Array.from(new Set(res.graph.edges.map((e) => e.specifier))).sort();
+    const depSet = new Set<string>();
+    const ecoFiles = collectEcosystemFilesFromDir(dirArg);
+    const ecoReport = inspectProjectEcosystems(ecoFiles);
+    for (const d of ecoReport.allDependencies) depSet.add(d);
+    const projectDir = path.resolve(cwd, dirArg);
+    const hasWebFiles = fs.existsSync(projectDir) && fs.readdirSync(projectDir).some((n) => n === 'src' || /\.(ts|tsx|js|mjs|cjs|html|htm|css)$/i.test(n));
+    if (hasWebFiles) {
+      try {
+        const loaded = collectWebFilesFromDir(dirArg);
+        const entryFile = getCliFlag('entry') ?? loaded.config.entry ?? 'src/app.ts';
+        const res = bundleWebProject(loaded.files, { entryFile, optimize: false });
+        for (const e of res.graph.edges) depSet.add(e.specifier);
+      } catch {
+        // Ecosystem dependencies alone are sufficient if no web entry bundle exists
+      }
+    }
+    sbomDependencies = Array.from(depSet).sort();
   }
 }
 if (primaryCmd === 'build') {
@@ -629,7 +718,207 @@ const result = runCliCommand(filteredArgs.join(' ') || 'help', {
   dependencies: sbomDependencies,
   bundleSummary,
   verifySummary,
+  ecosystemReport,
 });
+
+if (primaryCmd === 'init' && filteredArgs.includes('--write') && result.exitCode === 0 && result.json && typeof result.json === 'object') {
+  const outArg = getCliFlag('out') ?? 'cpc.config.json';
+  const targetPath = path.resolve(cwd, outArg);
+  if (!targetPath.startsWith(cwd + path.sep)) {
+    console.error(`Refusing to write outside workspace root: "${outArg}".`);
+    process.exit(1);
+  }
+  assertNoSymlinkAncestors(cwd, targetPath, outArg);
+  if (fs.existsSync(targetPath)) {
+    console.error(`Refusing to overwrite existing file: "${outArg}". Remove it first or pass --out <new-file>.`);
+    process.exit(1);
+  }
+  fs.mkdirSync(path.dirname(targetPath), { recursive: true });
+  fs.writeFileSync(targetPath, JSON.stringify(result.json, null, 2) + '\n', 'utf8');
+  writtenFiles.push(path.relative(cwd, targetPath).replace(/\\/g, '/'));
+}
+
+if (primaryCmd === 'sbom' && filteredArgs.includes('--write') && result.exitCode === 0 && result.json && typeof result.json === 'object') {
+  const outArg = getCliFlag('out') ?? 'sbom.cdx.json';
+  const targetPath = path.resolve(cwd, outArg);
+  if (!targetPath.startsWith(cwd + path.sep)) {
+    console.error(`Refusing to write outside workspace root: "${outArg}".`);
+    process.exit(1);
+  }
+  assertNoSymlinkAncestors(cwd, targetPath, outArg);
+  if (fs.existsSync(targetPath)) {
+    const existingStat = fs.lstatSync(targetPath);
+    if (!existingStat.isFile() || existingStat.isSymbolicLink()) {
+      console.error(`Refusing to overwrite non-regular file or symlink: "${outArg}".`);
+      process.exit(1);
+    }
+  }
+  fs.mkdirSync(path.dirname(targetPath), { recursive: true });
+  fs.writeFileSync(targetPath, JSON.stringify(result.json, null, 2) + '\n', 'utf8');
+  writtenFiles.push(path.relative(cwd, targetPath).replace(/\\/g, '/'));
+}
+
+if (primaryCmd === 'wasm' && filteredArgs.includes('--write') && result.exitCode === 0) {
+  const outArg = getCliFlag('out') ?? 'dist/module.wasm';
+  const targetPath = path.resolve(cwd, outArg);
+  if (!targetPath.startsWith(cwd + path.sep)) {
+    console.error(`Refusing to write outside workspace root: "${outArg}".`);
+    process.exit(1);
+  }
+  assertNoSymlinkAncestors(cwd, targetPath, outArg);
+  if (fs.existsSync(targetPath)) {
+    const existingStat = fs.lstatSync(targetPath);
+    if (!existingStat.isFile() || existingStat.isSymbolicLink()) {
+      console.error(`Refusing to overwrite non-regular file or symlink: "${outArg}".`);
+      process.exit(1);
+    }
+  }
+  const wasmFileArg = getCliFlag('file') ?? activeFileName ?? 'src/math.ts';
+  const wasmLangArg = getCliFlag('language')?.toLowerCase() ?? 'typescript';
+  const wasmSource =
+    activeSource ?? 'export function add(a: number, b: number): number {\n  return a + b;\n}\nexport const answer = 42;\n';
+  const compiled = compileSource({
+    source: wasmSource,
+    fileName: wasmFileArg,
+    languageId: wasmLangArg,
+    targetId: 'wasm32-wasi',
+    optimize: true,
+  });
+  const wasmRes = compileVuirToWasm(compiled.vuir, wasmSource);
+  if (!wasmRes.ok) {
+    console.error(wasmRes.note);
+    process.exit(1);
+  }
+  const buf = Buffer.from(wasmRes.bytes);
+  fs.mkdirSync(path.dirname(targetPath), { recursive: true });
+  fs.writeFileSync(targetPath, buf);
+  const relWritten = path.relative(cwd, targetPath).replace(/\\/g, '/');
+  writtenFiles.push(relWritten);
+  if (result.json && typeof result.json === 'object') {
+    (result.json as Record<string, unknown>).sha256 = sha256Hex(buf);
+    (result.json as Record<string, unknown>).checksumAlgorithm = 'sha256';
+    (result.json as Record<string, unknown>).signingStatus = 'unsigned';
+  } else {
+    result.lines.push(`  SHA-256:   ${sha256Hex(buf)}`);
+  }
+}
+
+if (primaryCmd === 'native' && filteredArgs.includes('--write') && result.exitCode === 0) {
+  const archArg = (getCliFlag('arch') ?? 'x86-64').toLowerCase() as NativeArch;
+  const fmtArg = (getCliFlag('format') ?? 'elf64').toLowerCase() as NativeObjectFormat;
+  const ext = fmtArg === 'pe-coff' ? '.obj' : '.o';
+  const outArg = getCliFlag('out') ?? `dist/module-${archArg}${ext}`;
+  const targetPath = path.resolve(cwd, outArg);
+  if (!targetPath.startsWith(cwd + path.sep)) {
+    console.error(`Refusing to write outside workspace root: "${outArg}".`);
+    process.exit(1);
+  }
+  assertNoSymlinkAncestors(cwd, targetPath, outArg);
+  if (fs.existsSync(targetPath)) {
+    const existingStat = fs.lstatSync(targetPath);
+    if (!existingStat.isFile() || existingStat.isSymbolicLink()) {
+      console.error(`Refusing to overwrite non-regular file or symlink: "${outArg}".`);
+      process.exit(1);
+    }
+  }
+  const srcFile = getCliFlag('file') ?? activeFileName ?? 'src/math.ts';
+  const srcLang = getCliFlag('language')?.toLowerCase() ?? 'typescript';
+  const srcText =
+    activeSource ?? 'export function add(a: number, b: number): number {\n  return a + b;\n}\nexport const answer = 42;\n';
+  const compiled = compileSource({
+    source: srcText,
+    fileName: srcFile,
+    languageId: srcLang,
+    targetId: archArg === 'arm64' ? 'linux-arm64' : 'linux-x64',
+    optimize: true,
+  });
+  const vlir = optimizeVlir(lowerVuirToVlir(compiled.vuir, srcText)).module;
+  const emitted = emitNativeObject(vlir, { arch: archArg, format: fmtArg });
+  if (!emitted.ok) {
+    console.error(emitted.note);
+    process.exit(1);
+  }
+  const buf = Buffer.from(emitted.bytes);
+  fs.mkdirSync(path.dirname(targetPath), { recursive: true });
+  fs.writeFileSync(targetPath, buf);
+  writtenFiles.push(path.relative(cwd, targetPath).replace(/\\/g, '/'));
+  if (result.json && typeof result.json === 'object') {
+    (result.json as Record<string, unknown>).sha256 = sha256Hex(buf);
+    (result.json as Record<string, unknown>).checksumAlgorithm = 'sha256';
+    (result.json as Record<string, unknown>).signingStatus = 'unsigned';
+  } else {
+    result.lines.push(`  SHA-256:   ${sha256Hex(buf)}`);
+  }
+}
+
+if (primaryCmd === 'link' && filteredArgs.includes('--write') && result.exitCode === 0) {
+  const outArg = getCliFlag('out') ?? 'dist/app';
+  const targetPath = path.resolve(cwd, outArg);
+  if (!targetPath.startsWith(cwd + path.sep)) {
+    console.error(`Refusing to write outside workspace root: "${outArg}".`);
+    process.exit(1);
+  }
+  assertNoSymlinkAncestors(cwd, targetPath, outArg);
+  if (fs.existsSync(targetPath)) {
+    const existingStat = fs.lstatSync(targetPath);
+    if (!existingStat.isFile() || existingStat.isSymbolicLink()) {
+      console.error(`Refusing to overwrite non-regular file or symlink: "${outArg}".`);
+      process.exit(1);
+    }
+  }
+  const srcFile = getCliFlag('file') ?? activeFileName ?? 'src/main.c';
+  const srcLang = getCliFlag('language')?.toLowerCase() ?? (inferLanguageFromFileName(srcFile)?.languageId || 'c');
+  const srcText = activeSource ?? 'int main(void) {\n  return 42;\n}\n';
+  const rawArch = (getCliFlag('arch') ?? 'x86-64').toLowerCase();
+  const arch = rawArch === 'arm64' || rawArch === 'aarch64' ? 'arm64' : 'x86-64';
+  const entryName = getCliFlag('entry') ?? 'main';
+  const parsed = parseLanguageToVlir({ languageId: srcLang, fileName: srcFile, source: srcText });
+  const vlir = parsed.ok
+    ? optimizeVlir(parsed.vlir).module
+    : optimizeVlir(lowerVuirToVlir(compileSource({ source: srcText, fileName: srcFile, languageId: srcLang, targetId: arch === 'arm64' ? 'linux-arm64' : 'linux-x64', optimize: true }).vuir, srcText)).module;
+  const linked = linkElf64Executable(vlir, { entryName, arch });
+  if (!linked.ok) {
+    console.error(linked.note);
+    process.exit(1);
+  }
+  const buf = Buffer.from(linked.bytes);
+  fs.mkdirSync(path.dirname(targetPath), { recursive: true });
+  fs.writeFileSync(targetPath, buf, { mode: 0o755 });
+  writtenFiles.push(path.relative(cwd, targetPath).replace(/\\/g, '/'));
+  if (result.json && typeof result.json === 'object') {
+    (result.json as Record<string, unknown>).sha256 = sha256Hex(buf);
+    (result.json as Record<string, unknown>).checksumAlgorithm = 'sha256';
+    (result.json as Record<string, unknown>).signingStatus = 'unsigned';
+  } else {
+    result.lines.push(`  SHA-256:   ${sha256Hex(buf)}`);
+  }
+}
+
+if (primaryCmd === 'abi' && filteredArgs.includes('--write') && result.exitCode === 0 && result.json && typeof result.json === 'object') {
+  const abiPayload = result.json as { moduleName?: string; extension?: string; content?: string };
+  if (typeof abiPayload.content === 'string') {
+    const defaultOut = `dist/${abiPayload.moduleName ?? 'valdevra_module'}${abiPayload.extension ?? '.h'}`;
+    const outArg = getCliFlag('out') ?? defaultOut;
+    const targetPath = path.resolve(cwd, outArg);
+    if (!targetPath.startsWith(cwd + path.sep)) {
+      console.error(`Refusing to write outside workspace root: "${outArg}".`);
+      process.exit(1);
+    }
+    assertNoSymlinkAncestors(cwd, targetPath, outArg);
+    if (fs.existsSync(targetPath)) {
+      const existingStat = fs.lstatSync(targetPath);
+      if (!existingStat.isFile() || existingStat.isSymbolicLink()) {
+        console.error(`Refusing to overwrite non-regular file or symlink: "${outArg}".`);
+        process.exit(1);
+      }
+    }
+    fs.mkdirSync(path.dirname(targetPath), { recursive: true });
+    fs.writeFileSync(targetPath, abiPayload.content, 'utf8');
+    writtenFiles.push(path.relative(cwd, targetPath).replace(/\\/g, '/'));
+    (result.json as Record<string, unknown>).sha256 = sha256Hex(abiPayload.content);
+    (result.json as Record<string, unknown>).checksumAlgorithm = 'sha256';
+  }
+}
 
 if (primaryCmd === 'create' && filteredArgs.includes('--write') && result.exitCode === 0 && result.json && typeof result.json === 'object') {
   const bp = result.json as { name: string; language: string; target: string; entry: string; config: string };

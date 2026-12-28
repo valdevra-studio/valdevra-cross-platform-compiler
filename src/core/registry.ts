@@ -25,7 +25,7 @@ export const LANGUAGES: LanguageDefinition[] = [
     name: 'TypeScript',
     index: 1,
     versions: ['5.x', '4.9'],
-    extensions: ['.ts', '.tsx', '.mts'],
+    extensions: ['.ts', '.tsx', '.mts', '.cts'],
     executionModel: 'JavaScript Runtime',
     strategy: 'managed',
     backend: 'Valdevra TS/JS Emitter',

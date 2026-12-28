@@ -425,3 +425,82 @@ test('web bundler maps VLQ source lines accurately, preserves export strings and
   assert.equal(foundBaseLine, 3, `Expected const base = 10 to map to source line index 3, got ${foundBaseLine}`);
 });
 
+test('web bundler exposes resolved dynamic import() targets in dynamicChunks', () => {
+  const bundle = bundleWebProject([
+    {
+      id: 'app',
+      fileName: 'src/app.ts',
+      languageId: 'typescript',
+      content: [
+        "import { boot } from './boot';",
+        "export const run = () => boot() && import('./lazy');",
+      ].join('\n'),
+    },
+    {
+      id: 'boot',
+      fileName: 'src/boot.ts',
+      languageId: 'typescript',
+      content: 'export const boot = () => true;\n',
+    },
+    {
+      id: 'lazy',
+      fileName: 'src/lazy.ts',
+      languageId: 'typescript',
+      content: 'export const loaded = 42;\n',
+    },
+  ]);
+  assert.equal(bundle.ok, true);
+  assert.deepEqual(bundle.dynamicChunks, ['src/lazy.ts']);
+});
+
+test('web bundler ignores fake imports/wildcards in comments, strings, and type imports and preserves CSS @import strings', () => {
+  const bundle = bundleWebProject([
+    {
+      id: 'app',
+      fileName: 'src/app.ts',
+      languageId: 'typescript',
+      content: [
+        "import { used } from './helpers';",
+        "import type { unused } from './helpers';",
+        '// import * as all from "./helpers";',
+        '/* import { unused } from "./helpers"; */',
+        'export const doc = "import * as star from \'./helpers\'";',
+        'export const tpl = `import { unused } from "./helpers";`;',
+        'export const out = used();',
+        'export type U = unused;',
+      ].join('\n'),
+    },
+    {
+      id: 'helpers',
+      fileName: 'src/helpers.ts',
+      languageId: 'typescript',
+      content: [
+        'export const used = () => 1;',
+        'export const unused = () => 2;',
+      ].join('\n'),
+    },
+    {
+      id: 'tokens',
+      fileName: 'public/tokens.css',
+      languageId: 'css',
+      content: ':root { --brand: #1d4ed8; }\n',
+    },
+    {
+      id: 'styles',
+      fileName: 'public/styles.css',
+      languageId: 'css',
+      content: [
+        "@import './tokens.css';",
+        ".doc::after { content: \"@import './tokens.css';\"; }",
+      ].join('\n'),
+    },
+  ]);
+
+  assert.equal(bundle.ok, true);
+  assert.deepEqual(bundle.treeShaking.usedExports, ['used']);
+  assert.deepEqual(bundle.treeShaking.unusedExports, ['unused']);
+  assert.ok(bundle.diagnostics.some((d) => d.code === 'OPT-TREE'));
+  assert.ok(bundle.bundledCss.includes('content:"@import \'./tokens.css\';"'), bundle.bundledCss);
+  assert.ok(!bundle.bundledCss.startsWith('@import'));
+});
+

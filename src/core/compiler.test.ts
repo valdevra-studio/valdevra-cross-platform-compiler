@@ -937,3 +937,190 @@ test('HTML5 frontend reports empty title, viewport, heading, button, and tabnabb
   assert.ok(js.diagnostics.some((d) => d.code === 'SEC-001'));
 });
 
+test('CSS frontend preserves comment-like sequences inside quoted strings and flags empty rulesets (CSS-003)', () => {
+  const css = [
+    '/* strip this comment */',
+    '.badge::before { content: "/* keep literal */"; color: #0f172a; }',
+    '.empty {   }',
+  ].join('\n');
+  const res = compileSource({
+    source: css,
+    fileName: 'public/styles.css',
+    languageId: 'css',
+    targetId: 'web',
+    optimize: true,
+  });
+  assert.equal(res.ok, true);
+  assert.ok(!res.outputCode.includes('strip this comment'));
+  assert.ok(res.outputCode.includes('content:"/* keep literal */"'), res.outputCode);
+  assert.ok(res.diagnostics.some((d) => d.code === 'CSS-003' && d.severity === 'info'));
+});
+
+test('PHP frontend ignores declarations inside block comments and strings while preserving attributes and URLs', () => {
+  const php = [
+    '<?php',
+    '/*',
+    ' * class FakeCommentClass {}',
+    ' * use Fake\\Ignored;',
+    ' * function fakeHelper() {}',
+    ' */',
+    '#[Route("/health")]',
+    'class HealthController {',
+    '  public string $url = "https://example.com // keep";',
+    '  public string $note = "declare(strict_types=1);";',
+    '  public function check(): string { return $this->url; }',
+    '}',
+  ].join('\n');
+  const res = compileSource({
+    source: php,
+    fileName: 'api/HealthController.php',
+    languageId: 'php',
+    targetId: 'linux-x64',
+    optimize: true,
+  });
+  assert.equal(res.ok, true);
+  assert.deepEqual(res.vuir.exports, ['HealthController']);
+  assert.deepEqual(res.vuir.dependencies, []);
+  assert.ok(res.diagnostics.some((d) => d.code === 'PHP-002'), 'string literal must not satisfy strict_types check');
+  assert.ok(!res.outputCode.includes('FakeCommentClass'));
+  assert.ok(res.outputCode.includes('#[Route("/health")]'));
+  assert.ok(res.outputCode.includes('"https://example.com // keep"'));
+});
+
+test('adapter inspector skips unprefixed block comments without breaking on /* inside strings, and graph resolves .jsx/.cts/.cjs', () => {
+  const rust = [
+    '/*',
+    'pub fn fake_comment_fn() {}',
+    'use std::env;',
+    '*/',
+    'pub fn marker() -> &\'static str { "/* not comment" }',
+    'pub fn real_after() -> i32 { 7 }',
+  ].join('\n');
+  const res = compileSource({
+    source: rust,
+    fileName: 'src/lib.rs',
+    languageId: 'rust',
+    targetId: 'linux-x64',
+    optimize: false,
+  });
+  assert.equal(res.ok, true);
+  assert.deepEqual(res.vuir.exports, ['marker', 'real_after']);
+  assert.deepEqual(res.vuir.dependencies, []);
+
+  const graph = buildModuleGraph([
+    {
+      fileName: 'src/entry.ts',
+      content: "import './view';\nimport './cfg';\nimport './legacy';\n",
+    },
+    { fileName: 'src/view.jsx', content: 'export const View = () => null;\n' },
+    { fileName: 'src/cfg.cts', content: 'export const cfg = 1;\n' },
+    { fileName: 'src/legacy.cjs', content: 'module.exports = {};\n' },
+  ]);
+  assert.equal(graph.unresolved.length, 0);
+  assert.ok(graph.edges.some((e) => e.to === 'src/view.jsx' && e.resolved));
+  assert.ok(graph.edges.some((e) => e.to === 'src/cfg.cts' && e.resolved));
+  assert.ok(graph.edges.some((e) => e.to === 'src/legacy.cjs' && e.resolved));
+});
+
+test('module graph ignores import syntax inside strings/templates/comments and createExportPlan aligns signing copy', () => {
+  const graph = buildModuleGraph([
+    {
+      fileName: 'src/entry.ts',
+      content: [
+        'const url = "https://example.com"; // import "./ghost-comment.ts"',
+        'const str = "import { a } from \'./ghost-str.ts\'";',
+        'const tpl = `export { b } from "./ghost-tpl.ts"; import("./ghost-dyn.ts");`;',
+        '/* import("./ghost-block.ts") */',
+        'import type {',
+        '  OnlyType,',
+        '} from "./types-only";',
+        'import { real } from "./real";',
+        'export const load = () => import("./lazy");',
+        'export { url, str, tpl, real };',
+        'export type T = OnlyType;',
+      ].join('\n'),
+    },
+    { fileName: 'src/real.ts', content: 'export const real = 1;\n' },
+    { fileName: 'src/lazy.ts', content: 'export const lazy = 2;\n' },
+    { fileName: 'src/types-only.ts', content: 'export type OnlyType = string;\n' },
+    {
+      fileName: 'src/styles.css',
+      content: [
+        '/* @import "./ghost-css-comment.css"; */',
+        '.note::after { content: "@import \'./ghost-css-str.css\';"; }',
+        '.lit::before { content: "/* @import \'./ghost-css-mixed.css\'; */"; }',
+        '@import "./tokens.css";',
+      ].join('\n'),
+    },
+    { fileName: 'src/tokens.css', content: ':root { --fg: #0f172a; }\n' },
+  ]);
+
+  assert.equal(graph.unresolved.length, 0);
+  const edgeTargets = graph.edges.map((e) => `${e.from}->${e.to}${e.isDynamic ? ':dyn' : ''}`).sort();
+  assert.deepEqual(edgeTargets, [
+    'src/entry.ts->src/lazy.ts:dyn',
+    'src/entry.ts->src/real.ts',
+    'src/styles.css->src/tokens.css',
+  ]);
+
+  const webPlan = createExportPlan({
+    projectName: 'demo',
+    languageId: 'typescript',
+    targetId: 'web',
+    profile: 'web-app',
+  });
+  assert.equal(webPlan.manifest.signingStatus, 'unsigned');
+  assert.match(webPlan.steps[3]?.description ?? '', /unsigned development provenance manifest/);
+
+  const linuxPlan = createExportPlan({
+    projectName: 'demo',
+    languageId: 'c',
+    targetId: 'linux-x64',
+    profile: 'native-cli',
+  });
+  assert.equal(linuxPlan.manifest.signingStatus, 'unsigned');
+  assert.match(linuxPlan.steps[3]?.description ?? '', /unsigned development provenance manifest/);
+
+  const iosPlan = createExportPlan({
+    projectName: 'demo',
+    languageId: 'swift',
+    targetId: 'ios-arm64',
+    profile: 'mobile-app',
+  });
+  assert.equal(iosPlan.manifest.signingStatus, 'required-for-distribution');
+  assert.match(iosPlan.steps[3]?.description ?? '', /signed provenance manifest/);
+});
+
+test('TypeScript frontend skips multi-line block comments and preserves PascalCase object values', () => {
+  const ts = [
+    '/*',
+    ' * import { ghost } from "./ghost";',
+    ' * export const fakeExport = 1;',
+    ' * const bad: any = eval("x");',
+    ' */',
+    'export const marker = "/* not a block comment";',
+    'export const cfg = { mode: Mode, fallback: DefaultMode };',
+    'export const pick = (ok: boolean, user?: User): Record<string, unknown> => (ok ? { user } : { user: DefaultUser });',
+    'export const ternary = ok ? active : Fallback;',
+  ].join('\n');
+
+  const res = compileSource({
+    source: ts,
+    fileName: 'src/cfg.ts',
+    languageId: 'typescript',
+    targetId: 'web',
+    optimize: true,
+  });
+
+  assert.equal(res.ok, true);
+  assert.deepEqual(res.vuir.dependencies, []);
+  assert.deepEqual(res.vuir.exports, ['marker', 'cfg', 'pick', 'ternary']);
+  assert.equal(res.diagnostics.filter((d) => d.code === 'SEC-001' || d.code === 'TS-002').length, 0);
+  assert.ok(!res.outputCode.includes('fakeExport'));
+  assert.ok(res.outputCode.includes('{ mode: Mode, fallback: DefaultMode }'), res.outputCode);
+  assert.ok(res.outputCode.includes('ok ? active : Fallback'), res.outputCode);
+  assert.ok(res.outputCode.includes('(ok, user) =>'), res.outputCode);
+  assert.ok(!res.outputCode.includes('Record<string, unknown>'), res.outputCode);
+});
+
+

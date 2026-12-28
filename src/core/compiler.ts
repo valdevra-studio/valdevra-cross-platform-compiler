@@ -5,11 +5,49 @@
  * export planning, and sandboxed plugin registration.
  */
 
+import { generateAbiStub, type AbiFormat, type AbiStubResult } from './abi';
+import {
+  TOOLCHAIN_ADAPTERS,
+  evaluateAdapterPlan,
+  type AdapterExecutionPlan,
+  type ToolchainAdapterSpec,
+} from './adapters';
 import { bundleWebProject, type WebBundleResult, type WorkspaceFile as BundleWorkspaceFile } from './bundler';
 import {
+  inspectProjectEcosystems,
+  type EcosystemFileInput,
+  type EcosystemReport,
+} from './packages';
+import { parseLanguageToVlir, type MultiLangLowerResult } from './frontend_parsers';
+import { linkElf64Executable, type Elf64LinkResult } from './linker';
+import {
+  emitNativeObject,
+  inspectNativeObject,
+  type NativeArch,
+  type NativeEmitResult,
+  type NativeObjectFormat,
+  type NativeObjectInspection,
+} from './native';
+import { auditProvenancePolicy, type ProvenanceAuditReport } from './provenance';
+import { evaluateSigningPlan, type SigningPlanResult } from './signing';
+import { lowerVuirToVlir, optimizeVlir, type VlirModule } from './vlir';
+import { lowerVlirToVmir, type VmirArch, type VmirModule } from './vmir';
+import {
+  compileVuirToWasm,
+  executeWasmInternal,
+  parseWatSubset,
+  validateWasmInternal,
+  type WasmCompileResult,
+  type WasmExecResult,
+  type WasmLoweredFunction,
+  type WasmValidationReport,
+} from './wasm';
+import {
+  benchmarkCompiler,
   compileSource,
   createCompilationCache,
   createExportPlan,
+  type BenchmarkReport,
   type CompilationCache,
 } from './pipeline';
 import {
@@ -68,6 +106,23 @@ export interface CompilerInstance {
     projectName?: string;
     availableToolchains?: ToolchainStatus[];
   }): ExportPlan;
+  inspectEcosystems(files: EcosystemFileInput[]): EcosystemReport;
+  benchmark(options?: { languageId?: string; iterations?: number; optimize?: boolean }): BenchmarkReport;
+  listAdapters(): readonly ToolchainAdapterSpec[];
+  adapterPlan(params: Parameters<typeof evaluateAdapterPlan>[0]): AdapterExecutionPlan;
+  emitWasm(req: CompilationRequest): WasmCompileResult;
+  validateWasmInternal(bytes: Uint8Array): WasmValidationReport;
+  runWasmInternal(bytes: Uint8Array, exportName: string, args?: number[], options?: { maxSteps?: number; maxCallDepth?: number }): WasmExecResult;
+  compileWat(wat: string): { ok: boolean; bytes: Uint8Array; exports: string[]; error?: string };
+  lowerToVlir(req: CompilationRequest, options?: { optimize?: boolean }): VlirModule;
+  lowerToVmir(req: CompilationRequest, arch: VmirArch, options?: { optimize?: boolean }): VmirModule;
+  emitNativeObject(req: CompilationRequest, options: { arch: NativeArch; format: NativeObjectFormat }): NativeEmitResult;
+  linkExecutable(req: CompilationRequest, options?: { entryName?: string }): Elf64LinkResult;
+  parseToVlir(params: { languageId: string; fileName: string; source: string }): MultiLangLowerResult;
+  inspectNativeObject(bytes: Uint8Array): NativeObjectInspection;
+  provenanceReport(): ProvenanceAuditReport;
+  generateAbi(params: { moduleName: string; functions: WasmLoweredFunction[]; format: AbiFormat; libraryName?: string }): AbiStubResult;
+  signingPlan(params: Parameters<typeof evaluateSigningPlan>[0]): SigningPlanResult;
   listPlugins(): PluginDescriptor[];
   registerPlugin(plugin: PluginDescriptor): PluginRegistrationResult;
   unregisterPlugin(pluginId: string): boolean;
@@ -130,7 +185,8 @@ function validatePluginDescriptor(
     if (typeof perm !== 'string' || !perm.trim()) {
       return { ok: false, error: `Plugin "${plugin.id}" contains an empty or invalid permission entry.` };
     }
-    if (FORBIDDEN_PLUGIN_PERMISSIONS.has(perm.trim().toLowerCase())) {
+    const normalized = perm.trim().toLowerCase();
+    if (FORBIDDEN_PLUGIN_PERMISSIONS.has(normalized) || normalized.includes('*')) {
       return { ok: false, error: `Plugin "${plugin.id}" requested forbidden unrestricted permission "${perm}".` };
     }
   }
@@ -234,6 +290,99 @@ export function createCompiler(options?: CompilerOptions): CompilerInstance {
         profile: params.profile,
         availableToolchains: params.availableToolchains,
       });
+    },
+    inspectEcosystems(files) {
+      ensureActive();
+      return inspectProjectEcosystems(files);
+    },
+    benchmark(benchOptions) {
+      ensureActive();
+      return benchmarkCompiler(benchOptions);
+    },
+    listAdapters: () => TOOLCHAIN_ADAPTERS,
+    adapterPlan(params) {
+      ensureActive();
+      return evaluateAdapterPlan(params);
+    },
+    emitWasm(req) {
+      ensureActive();
+      const compiled = cache.compile({
+        ...req,
+        projectName: req.projectName ?? projectName,
+        targetId: 'wasm32-wasi',
+      }).result;
+      return compileVuirToWasm(compiled.vuir, req.source);
+    },
+    validateWasmInternal(bytes) {
+      ensureActive();
+      return validateWasmInternal(bytes);
+    },
+    runWasmInternal(bytes, exportName, args, options) {
+      ensureActive();
+      return executeWasmInternal(bytes, exportName, args, options);
+    },
+    compileWat(wat) {
+      ensureActive();
+      return parseWatSubset(wat);
+    },
+    lowerToVlir(req, opts) {
+      ensureActive();
+      const compiled = cache.compile({
+        ...req,
+        projectName: req.projectName ?? projectName,
+      }).result;
+      const vlir = lowerVuirToVlir(compiled.vuir, req.source);
+      return opts?.optimize ? optimizeVlir(vlir).module : vlir;
+    },
+    lowerToVmir(req, arch, opts) {
+      ensureActive();
+      const compiled = cache.compile({
+        ...req,
+        projectName: req.projectName ?? projectName,
+      }).result;
+      const vlir = lowerVuirToVlir(compiled.vuir, req.source);
+      return lowerVlirToVmir(opts?.optimize ? optimizeVlir(vlir).module : vlir, arch);
+    },
+    emitNativeObject(req, opts) {
+      ensureActive();
+      const compiled = cache.compile({
+        ...req,
+        projectName: req.projectName ?? projectName,
+      }).result;
+      const vlir = optimizeVlir(lowerVuirToVlir(compiled.vuir, req.source)).module;
+      return emitNativeObject(vlir, opts);
+    },
+    linkExecutable(req, opts) {
+      ensureActive();
+      const parsed = parseLanguageToVlir({
+        languageId: req.languageId,
+        fileName: req.fileName,
+        source: req.source,
+      });
+      const vlir = parsed.ok
+        ? optimizeVlir(parsed.vlir).module
+        : optimizeVlir(lowerVuirToVlir(cache.compile({ ...req, projectName: req.projectName ?? projectName }).result.vuir, req.source)).module;
+      return linkElf64Executable(vlir, opts);
+    },
+    parseToVlir(params) {
+      ensureActive();
+      return parseLanguageToVlir(params);
+    },
+    inspectNativeObject(bytes) {
+      ensureActive();
+      return inspectNativeObject(bytes);
+    },
+    provenanceReport() {
+      ensureActive();
+      return auditProvenancePolicy();
+    },
+    generateAbi(params) {
+      ensureActive();
+      return generateAbiStub(params);
+    },
+    signingPlan(params) {
+      ensureActive();
+      return evaluateSigningPlan(params);
     },
     listPlugins() {
       return [...PLUGINS, ...Array.from(customPlugins.values())];

@@ -60,6 +60,9 @@ export function ModuleGraphSvg({ graph, activeFile, onSelectFile }: ModuleGraphS
           <marker id="arrow-ok" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
             <polygon points="0 0, 8 3, 0 6" fill="#15803D" />
           </marker>
+          <marker id="arrow-dynamic" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+            <polygon points="0 0, 8 3, 0 6" fill="#1D4ED8" />
+          </marker>
           <marker id="arrow-cycle" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
             <polygon points="0 0, 8 3, 0 6" fill="#B91C1C" />
           </marker>
@@ -71,8 +74,17 @@ export function ModuleGraphSvg({ graph, activeFile, onSelectFile }: ModuleGraphS
             const from = positions.get(edge.from)!;
             const to = positions.get(edge.to)!;
             const isCycle = cycleSet.has(edge.from) && cycleSet.has(edge.to);
-            const stroke = isCycle ? '#B91C1C' : '#15803D';
-            const markerEnd = isCycle ? 'url(#arrow-cycle)' : 'url(#arrow-ok)';
+            const isDynamic = Boolean(edge.isDynamic) && !isCycle;
+            const stroke = isCycle ? '#B91C1C' : isDynamic ? '#1D4ED8' : '#15803D';
+            const markerEnd = isCycle
+              ? 'url(#arrow-cycle)'
+              : isDynamic
+              ? 'url(#arrow-dynamic)'
+              : 'url(#arrow-ok)';
+            const dash = isDynamic ? '4 3' : undefined;
+            const edgeTitle = `${edge.from} → ${edge.to} (${
+              isCycle ? 'circular dependency' : isDynamic ? 'dynamic import()' : 'static import'
+            })`;
 
             // Arch over intermediate nodes when edge spans 2+ columns on the same row
             if (from.row === to.row && Math.abs(from.col - to.col) >= 2) {
@@ -89,8 +101,11 @@ export function ModuleGraphSvg({ graph, activeFile, onSelectFile }: ModuleGraphS
                   fill="none"
                   stroke={stroke}
                   strokeWidth="1.5"
+                  strokeDasharray={dash}
                   markerEnd={markerEnd}
-                />
+                >
+                  <title>{edgeTitle}</title>
+                </path>
               );
             }
 
@@ -110,8 +125,11 @@ export function ModuleGraphSvg({ graph, activeFile, onSelectFile }: ModuleGraphS
                 y2={end.y}
                 stroke={stroke}
                 strokeWidth="1.5"
+                strokeDasharray={dash}
                 markerEnd={markerEnd}
-              />
+              >
+                <title>{edgeTitle}</title>
+              </line>
             );
           })}
 
@@ -170,6 +188,26 @@ export function ModuleGraphSvg({ graph, activeFile, onSelectFile }: ModuleGraphS
           );
         })}
       </svg>
+      {(graph.edges.some((e) => e.isDynamic && e.resolved) || graph.cycles.length > 0) && (
+        <div className="mt-2 pt-2 border-t border-[#E2E8F0] flex flex-wrap items-center gap-4 text-[11px] text-[#475569]">
+          <span className="inline-flex items-center gap-1.5">
+            <span className="inline-block w-4 h-0.5 bg-[#15803D]" aria-hidden="true" />
+            Static import
+          </span>
+          {graph.edges.some((e) => e.isDynamic && e.resolved) && (
+            <span className="inline-flex items-center gap-1.5">
+              <span className="inline-block w-4 border-t-2 border-dashed border-[#1D4ED8]" aria-hidden="true" />
+              Dynamic import()
+            </span>
+          )}
+          {graph.cycles.length > 0 && (
+            <span className="inline-flex items-center gap-1.5">
+              <span className="inline-block w-4 h-0.5 bg-[#B91C1C]" aria-hidden="true" />
+              Circular dependency
+            </span>
+          )}
+        </div>
+      )}
     </div>
   );
 }

@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, Copy, Terminal, Trash2 } from 'lucide-react';
+import { inspectProjectEcosystems, type EcosystemFileInput } from '../core/packages';
 import { runCliCommand } from '../core/pipeline';
 import type { CliCommandOutput, ToolchainStatus } from '../core/types';
 
@@ -10,6 +11,7 @@ interface CliViewProps {
   activeFileName: string;
   activeSource: string;
   webBundle?: WebBundleResult;
+  ecosystemFiles?: EcosystemFileInput[];
 }
 
 const PRESET_COMMANDS = [
@@ -21,7 +23,9 @@ const PRESET_COMMANDS = [
   'cpc doctor',
   'cpc plugins',
   'cpc audit',
+  'cpc deps',
   'cpc sbom',
+  'cpc bench --language typescript --iterations 5',
   'cpc build --optimize',
   'cpc verify',
   'cpc analyze',
@@ -34,7 +38,7 @@ const PRESET_COMMANDS = [
   'cpc deploy --language c --target linux-x64',
 ];
 
-export function CliView({ toolchains, activeFileName, activeSource, webBundle }: CliViewProps) {
+export function CliView({ toolchains, activeFileName, activeSource, webBundle, ecosystemFiles }: CliViewProps) {
   const [input, setInput] = useState('cpc build --optimize');
   const [history, setHistory] = useState<CliCommandOutput[]>(() => [
     runCliCommand('cpc doctor', { toolchains, activeFileName, activeSource }),
@@ -43,6 +47,11 @@ export function CliView({ toolchains, activeFileName, activeSource, webBundle }:
   const [historyIdx, setHistoryIdx] = useState<number>(-1);
   const [copied, setCopied] = useState(false);
   const outputRef = useRef<HTMLDivElement>(null);
+
+  const ecosystemReport = useMemo(
+    () => (ecosystemFiles && ecosystemFiles.length > 0 ? inspectProjectEcosystems(ecosystemFiles) : undefined),
+    [ecosystemFiles]
+  );
 
   useEffect(() => {
     const el = outputRef.current;
@@ -78,7 +87,13 @@ export function CliView({ toolchains, activeFileName, activeSource, webBundle }:
           cycles: webBundle.graph.cycles,
         }
       : undefined;
-    const rawOutput = runCliCommand(trimmed, { toolchains, activeFileName, activeSource, bundleSummary });
+    const rawOutput = runCliCommand(trimmed, {
+      toolchains,
+      activeFileName,
+      activeSource,
+      bundleSummary,
+      ecosystemReport,
+    });
     const output: CliCommandOutput =
       wantsJson && rawOutput.json !== undefined
         ? { ...rawOutput, lines: [JSON.stringify(rawOutput.json, null, 2)] }

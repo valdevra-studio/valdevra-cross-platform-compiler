@@ -24,6 +24,18 @@ import {
   runJsonFrontend,
   runPhpFrontend,
 } from './frontends';
+import type { EcosystemReport } from './packages';
+import { TOOLCHAIN_ADAPTERS, evaluateAdapterPlan } from './adapters';
+import { generateAbiStub, type AbiFormat } from './abi';
+import { evaluateSigningPlan } from './signing';
+import { parseLanguageToVlir } from './frontend_parsers';
+import { linkElf64Executable } from './linker';
+import { emitNativeObject, type NativeArch, type NativeObjectFormat } from './native';
+import { auditProvenancePolicy } from './provenance';
+import { lowerVuirToVlir, optimizeVlir } from './vlir';
+import { lowerVlirToVmir } from './vmir';
+import { compileVuirToWasm, executeWasmInternal } from './wasm';
+import { SAMPLE_FILES } from './samples';
 import type {
   AppProfile,
   ArtifactManifest,
@@ -421,7 +433,7 @@ export function buildModuleGraph(
   const normalize = (from: string, spec: string): string => {
     if (!spec.startsWith('.')) return spec;
     const baseParts = from.includes('/') ? from.slice(0, from.lastIndexOf('/')).split('/').filter(Boolean) : [];
-    const relParts = spec.replace(/\.(?:[mc]?js|[mc]?ts|tsx)$/, '').split('/');
+    const relParts = spec.replace(/\.(?:[mc]?js|[mc]?ts|jsx|tsx)$/, '').split('/');
     for (const part of relParts) {
       if (!part || part === '.') continue;
       if (part === '..') {
@@ -436,44 +448,55 @@ export function buildModuleGraph(
       `${candidate}.ts`,
       `${candidate}.tsx`,
       `${candidate}.mts`,
+      `${candidate}.cts`,
       `${candidate}.js`,
+      `${candidate}.jsx`,
       `${candidate}.mjs`,
+      `${candidate}.cjs`,
       `${candidate}.css`,
       `${candidate}/index.ts`,
       `${candidate}/index.tsx`,
       `${candidate}/index.mts`,
+      `${candidate}/index.cts`,
       `${candidate}/index.js`,
+      `${candidate}/index.jsx`,
       `${candidate}/index.mjs`,
+      `${candidate}/index.cjs`,
     ];
     const found = candidates.find((c) => fileNames.includes(c));
     return found ?? candidate;
   };
 
   for (const file of files) {
-    const specs: string[] = [];
-    const importRe = /\bimport\s+(?!type\b)(?:[\s\S]*?\s+from\s+)?['"]([^'"]+)['"]/g;
-    const reExportRe = /\bexport\s+(?!type\b)(?:\*|\{[^}]*\})\s+from\s+['"]([^'"]+)['"]/g;
-    const cssImportRe = /@import\s+(?:url\(\s*)?['"]?([^'"\s;)]+)['"]?\s*\)?/gi;
+    const specs: Array<{ specifier: string; isDynamic?: boolean }> = [];
     const htmlAssetRe = /(?:src|href)=["']([^"']+)["']/g;
     let m: RegExpExecArray | null;
     if (file.fileName.endsWith('.html') || file.fileName.endsWith('.htm')) {
       const htmlMasked = file.content.replace(/<!--[\s\S]*?-->/g, (seg) => seg.replace(/[^\n]/g, ' '));
-      while ((m = htmlAssetRe.exec(htmlMasked)) !== null) specs.push(m[1]);
+      while ((m = htmlAssetRe.exec(htmlMasked)) !== null) specs.push({ specifier: m[1] });
     } else if (file.fileName.endsWith('.css')) {
-      const cssMasked = file.content.replace(/\/\*[\s\S]*?\*\//g, (seg) => seg.replace(/[^\n]/g, ' '));
-      while ((m = cssImportRe.exec(cssMasked)) !== null) specs.push(m[1]);
+      const cssTokenRe =
+        /\/\*[\s\S]*?\*\/|@import\s+(?:url\(\s*)?['"]?([^'"\s;)]+)['"]?\s*\)?|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'/gi;
+      while ((m = cssTokenRe.exec(file.content)) !== null) {
+        if (m[1]) specs.push({ specifier: m[1] });
+      }
     } else {
-      const codeMasked = file.content
-        .replace(/\/\*[\s\S]*?\*\//g, (seg) => seg.replace(/[^\n]/g, ' '))
-        .replace(/(^|[^:])\/\/.*$/gm, '$1');
-      while ((m = importRe.exec(codeMasked)) !== null) specs.push(m[1]);
-      while ((m = reExportRe.exec(codeMasked)) !== null) specs.push(m[1]);
+      const jsTokenRe =
+        /\/\*[\s\S]*?\*\/|\/\/[^\n]*|`(?:\\.|[^`\\])*`|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\bimport\s+type\s+(?:[A-Za-z0-9_$,\s*{}]+\s+from\s+)?['"][^'"]+['"]|\bexport\s+type\s+(?:\*|\{[^}]*\})\s+from\s+['"][^'"]+['"]|\bimport\s+(?:[A-Za-z0-9_$,\s*{}]+\s+from\s+)?['"]([^'"]+)['"]|\bimport\s*\(\s*['"]([^'"]+)['"]\s*\)|\bexport\s+(?:\*|\{[^}]*\})\s+from\s+['"]([^'"]+)['"]/g;
+      while ((m = jsTokenRe.exec(file.content)) !== null) {
+        if (m[1]) specs.push({ specifier: m[1] });
+        else if (m[2]) specs.push({ specifier: m[2], isDynamic: true });
+        else if (m[3]) specs.push({ specifier: m[3] });
+      }
     }
 
-    for (const spec of specs) {
+    for (const entry of specs) {
+      const spec = entry.specifier;
       const target = normalize(file.fileName, spec);
       const resolved = fileNames.includes(target);
-      const edge: ModuleGraphEdge = { from: file.fileName, to: target, specifier: spec, resolved };
+      const edge: ModuleGraphEdge = entry.isDynamic
+        ? { from: file.fileName, to: target, specifier: spec, resolved, isDynamic: true }
+        : { from: file.fileName, to: target, specifier: spec, resolved };
       edges.push(edge);
       if (!resolved && spec.startsWith('.')) unresolved.push(edge);
     }
@@ -655,6 +678,8 @@ export function createExportPlan(params: {
     });
   }
 
+  const requiresSigning = target.os === 'ios' || target.os === 'macos' || target.os === 'android';
+
   const steps: ExportPlanStep[] = [
     {
       order: 1,
@@ -685,10 +710,10 @@ export function createExportPlan(params: {
       phase: 'Package & Manifest',
       command: `cpc export --target ${target.id} --profile ${params.profile}`,
       tool: 'Valdevra Artifact Manager',
-      description: `Bundle artifact for ${params.profile} and write signed provenance manifest.`,
+      description: `Bundle artifact for ${params.profile} and write ${requiresSigning ? 'signed provenance manifest' : 'unsigned development provenance manifest'}.`,
       status: blocked
         ? 'blocked'
-        : target.os === 'ios' || target.os === 'macos' || target.os === 'android'
+        : requiresSigning
         ? 'requires-toolchain'
         : hasTool
         ? 'ready'
@@ -723,7 +748,7 @@ export function createExportPlan(params: {
     outputBytes: 0,
     sha256: digest,
     digestAlgorithm: 'fnv1a-256',
-    signingStatus: target.os === 'ios' || target.os === 'macos' || target.os === 'android' ? 'required-for-distribution' : 'unsigned',
+    signingStatus: requiresSigning ? 'required-for-distribution' : 'unsigned',
     status: compatibility.status,
     reproducible: true,
     dependencies: [],
@@ -792,6 +817,7 @@ export function runCliCommand(
         reason?: string;
       }>;
     };
+    ecosystemReport?: EcosystemReport;
   }
 ): CliCommandOutput {
   const input = rawInput.trim().replace(/^cpc\s+/, '');
@@ -836,12 +862,23 @@ export function runCliCommand(
         '  inspect --language <l>             Emit language backend & artifact summary',
         '  analyze [--language <l>]           Analyze LOC, symbols, VUIR nodes & diagnostics',
         '  diff    [--language <l>]           Show unified diff of source vs. output',
-        '  sbom    [--dir <d>]                Emit CycloneDX 1.5 SBOM summary',
+        '  sbom    [--dir <d>] [--write] [--out <f>] Emit CycloneDX 1.5 SBOM summary or file',
+        '  deps    [--dir <d>]                Inspect ecosystem manifests and lockfiles',
+        '  bench   [--language <l>] [--iterations <n>] Run live frontend/VUIR latency benchmark',
+        '  wasm    [--file <f>] [--write] [--out <f>] Emit verified i32 WebAssembly (.wasm) binary',
+        '  wasm-run <export> [args...] [--file <f>] Execute export via internal Valdevra WASM interpreter',
+        '  ir      [--layer vuir|vlir|vmir] [--arch x86-64|arm64] Inspect internal IR lowering pipeline',
+        '  native  [--arch x86-64|arm64] [--format elf64|pe-coff|macho64] [--write] Emit native object (.o/.obj)',
+        '  link    [--entry <fn>] [--language <l>] [--write] [--out <f>] Link standalone Linux x86-64 ELF64 binary',
+        '  provenance                         Audit Self-Development Policy provenance register',
+        '  abi     [--format c|dts|rust|csharp] [--write] Generate C ABI / FFI / .d.ts binding stub',
+        '  adapters [--language <l>] [--target <t>] Inspect optional host verification/bootstrap toolchains',
+        '  signing  [--target <t>] [--release] Inspect distribution signing requirements & command plan',
         '  audit                              Audit core dependency & supply-chain rules',
         '  doctor                             Audit core dependencies & host toolchains',
         '  toolchains                         Show probed external compiler availability',
         '  check                              Run compatibility check on active file',
-        '  init   [--name <n>]                Print cpc.config.json starter template',
+        '  init   [--name <n>] [--write] [--out <f>] Print or write cpc.config.json starter template',
         '  create <name> [--language <l>] [--write] Generate or scaffold starter project',
         '  dev                                Show development server workflow',
         '  test                               Show test suite execution guidance',
@@ -1339,7 +1376,7 @@ export function runCliCommand(
       lines: [
         'cpc test — Core verification suites',
         '  Run automated unit tests with: npm test',
-        '  Suites: compiler, bundler, sbom, workspace, diff, session (node:test via tsx)',
+        '  Suites: compiler, bundler, sbom, workspace, diff, session, packages, wasm, adapters, abi, signing, vlir, vmir, native, linker, frontend_parsers, provenance, cli (node:test via tsx)',
       ],
       json: {
         command: 'npm test',
@@ -1350,6 +1387,18 @@ export function runCliCommand(
           'workspace.test.ts',
           'diff.test.ts',
           'session.test.ts',
+          'packages.test.ts',
+          'wasm.test.ts',
+          'adapters.test.ts',
+          'abi.test.ts',
+          'signing.test.ts',
+          'vlir.test.ts',
+          'vmir.test.ts',
+          'native.test.ts',
+          'linker.test.ts',
+          'frontend_parsers.test.ts',
+          'provenance.test.ts',
+          'cli.test.ts',
         ],
       },
     };
@@ -1497,6 +1546,436 @@ export function runCliCommand(
     };
   }
 
+  if (cmd === 'deps') {
+    const report = context?.ecosystemReport;
+    if (report) {
+      const lines = [
+        `cpc deps — Package Ecosystems (${report.ecosystems.length} detected · ${report.allDependencies.length} unique deps)`,
+        `  Reproducible: ${report.reproducible ? 'YES' : 'WARNINGS (missing lockfile)'}`,
+        ...report.ecosystems.map(
+          (e) =>
+            `  [${e.lockfileStatus === 'present' ? 'LOCKED ' : 'NO LOCK'}] ${e.name.padEnd(14)} (${e.packageManager}) ${e.manifestFile} — ${e.dependencies.length} deps / ${e.devDependencies.length} dev`
+        ),
+        ...report.warnings.map((w) => `  [${w.severity.toUpperCase()}] ${w.code}: ${w.message}`),
+      ];
+      return {
+        command: rawInput,
+        exitCode: report.warnings.some((w) => w.severity === 'error') ? 1 : 0,
+        lines,
+        json: report,
+      };
+    }
+    return {
+      command: rawInput,
+      exitCode: 0,
+      lines: [
+        'cpc deps — Package & Lockfile Inspector',
+        '  Run `npm run cpc -- deps --dir .` locally to inspect manifests (npm/pnpm/yarn/bun, Composer, Cargo, Go, Python, Maven/Gradle, NuGet, RubyGems, Hex, Pub, CRAN).',
+      ],
+      json: { ecosystems: [], allDependencies: [], reproducible: true, warnings: [] },
+    };
+  }
+
+  if (cmd === 'bench') {
+    const langArg = getFlag('language')?.toLowerCase();
+    const iterRaw = Number(getFlag('iterations') ?? '10');
+    const iterations = Number.isFinite(iterRaw) ? Math.max(1, Math.min(50, Math.floor(iterRaw))) : 10;
+    const optimize = !tokens.includes('--no-optimize');
+    const report = benchmarkCompiler({ languageId: langArg, iterations, optimize });
+    if (!report.ok) {
+      return {
+        command: rawInput,
+        exitCode: 1,
+        lines: [report.error ?? 'Benchmark failed.'],
+        json: report,
+      };
+    }
+    return {
+      command: rawInput,
+      exitCode: 0,
+      lines: [
+        `cpc bench — Live Valdevra Core Benchmark (${report.iterations} iterations · ${optimize ? 'optimize' : 'unoptimized'})`,
+        `  Note: ${report.note}`,
+        ...report.entries.map(
+          (e) =>
+            `  ${e.languageId.padEnd(12)} ${String(e.inputBytes).padStart(4)} B  min ${e.minMs.toFixed(2)}ms  med ${e.medianMs.toFixed(2)}ms  p95 ${e.p95Ms.toFixed(2)}ms  max ${e.maxMs.toFixed(2)}ms  (${e.bytesPerMs.toFixed(0)} B/ms)`
+        ),
+      ],
+      json: report,
+    };
+  }
+
+  if (cmd === 'wasm') {
+    const fileName = getFlag('file') ?? context?.activeFileName ?? 'src/math.ts';
+    const langId = getFlag('language')?.toLowerCase() ?? 'typescript';
+    const source = context?.activeSource ?? 'export function add(a: number, b: number): number {\n  return a + b;\n}\nexport const answer = 42;\n';
+    const compiled = compileSource({
+      source,
+      fileName,
+      languageId: langId,
+      targetId: 'wasm32-wasi',
+      optimize: true,
+    });
+    const wasm = compileVuirToWasm(compiled.vuir, source);
+    return {
+      command: rawInput,
+      exitCode: wasm.ok ? 0 : 1,
+      lines: [
+        `cpc wasm — Direct i32 WebAssembly Emitter (${fileName})`,
+        `  Status:    ${wasm.ok ? 'valid WebAssembly v1 binary' : 'failed / no lowerable i32 exports'}`,
+        `  Size:      ${wasm.byteLength} bytes`,
+        `  Sections:  ${wasm.sections.map((s) => `${s.name}(${s.size}B)`).join(', ') || 'none'}`,
+        `  Exported:  ${wasm.loweredFunctions.map((f) => `${f.name}${f.signature}`).join(', ') || 'none'}`,
+        ...(wasm.skippedDeclarations.length > 0
+          ? [`  Skipped:   ${wasm.skippedDeclarations.join(', ')} (outside i32 subset)`]
+          : []),
+        `  Note:      ${wasm.note}`,
+      ],
+      json: {
+        ok: wasm.ok,
+        valid: wasm.valid,
+        fileName,
+        byteLength: wasm.byteLength,
+        loweredFunctions: wasm.loweredFunctions,
+        skippedDeclarations: wasm.skippedDeclarations,
+        sections: wasm.sections,
+        diagnostics: wasm.diagnostics,
+        note: wasm.note,
+      },
+    };
+  }
+
+  if (cmd === 'abi') {
+    const rawFormat = (getFlag('format') ?? 'c').toLowerCase();
+    const validFormats: AbiFormat[] = ['c', 'dts', 'rust', 'csharp'];
+    if (!validFormats.includes(rawFormat as AbiFormat)) {
+      return {
+        command: rawInput,
+        exitCode: 1,
+        lines: [`Unsupported ABI format "${rawFormat}". Expected one of: ${validFormats.join(', ')}.`],
+        json: { ok: false, error: `Unsupported ABI format "${rawFormat}".`, validFormats },
+      };
+    }
+    const format = rawFormat as AbiFormat;
+    const fileName = getFlag('file') ?? context?.activeFileName ?? 'src/math.ts';
+    const langId = getFlag('language')?.toLowerCase() ?? 'typescript';
+    const moduleName = getFlag('name') ?? fileName.replace(/^.*\//, '').replace(/\.[^.]+$/, '') ?? 'valdevra_module';
+    const source =
+      context?.activeSource ?? 'export function add(a: number, b: number): number {\n  return a + b;\n}\nexport const answer = 42;\n';
+    const compiled = compileSource({
+      source,
+      fileName,
+      languageId: langId,
+      targetId: 'wasm32-wasi',
+      optimize: true,
+    });
+    const wasm = compileVuirToWasm(compiled.vuir, source);
+    if (!wasm.ok) {
+      return {
+        command: rawInput,
+        exitCode: 1,
+        lines: [`cpc abi — ${wasm.note}`],
+        json: { ok: false, diagnostics: wasm.diagnostics, note: wasm.note },
+      };
+    }
+    const stub = generateAbiStub({
+      moduleName,
+      functions: wasm.loweredFunctions,
+      format,
+      libraryName: getFlag('lib'),
+    });
+    return {
+      command: rawInput,
+      exitCode: 0,
+      lines: [
+        `cpc abi — ${stub.format} binding (${stub.moduleName}${stub.extension} · ${stub.functionCount} export(s))`,
+        ...stub.content.trimEnd().split('\n'),
+      ],
+      json: { ok: true, ...stub },
+    };
+  }
+
+  if (cmd === 'adapters') {
+    const langArg = getFlag('language')?.toLowerCase();
+    const targetArg = getFlag('target')?.toLowerCase();
+    const toolchains = context?.toolchains ?? [];
+
+    if (langArg || targetArg) {
+      const plan = evaluateAdapterPlan({
+        languageId: langArg ?? 'c',
+        targetId: targetArg ?? 'linux-x64',
+        inputFile: context?.activeFileName ?? 'src/main.c',
+        outputFile: 'dist/app',
+        optimize: true,
+        toolchains,
+      });
+      return {
+        command: rawInput,
+        exitCode: plan.status === 'unsupported-target' ? 1 : 0,
+        lines: [
+          `cpc adapters — ${plan.languageId} → ${plan.targetId}`,
+          `  Status:    ${plan.status}`,
+          `  Adapter:   ${plan.adapterId ?? 'none'}${plan.binary ? ` (${plan.binary})` : ''}`,
+          `  Triple:    ${plan.targetTriple ?? 'n/a'}`,
+          `  ABI:       ${plan.abi}`,
+          `  Signing:   ${plan.signingStatus}`,
+          `  Argv:      ${plan.argv.length > 0 ? plan.argv.join(' ') : '(managed)'}`,
+          ...(plan.installHint && plan.status === 'missing-toolchain' ? [`  Install:   ${plan.installHint}`] : []),
+          `  Reason:    ${plan.reason}`,
+        ],
+        json: plan,
+      };
+    }
+
+    const items = TOOLCHAIN_ADAPTERS.map((a) => {
+      const probe = toolchains.find((t) => t.binary === a.binary);
+      return {
+        id: a.id,
+        binary: a.binary,
+        name: a.name,
+        classification: a.classification,
+        languages: a.languages,
+        capabilities: a.capabilities,
+        available: Boolean(probe?.available),
+        version: probe?.version ?? null,
+        installHint: a.installHint,
+      };
+    });
+    const presentCount = items.filter((i) => i.available).length;
+    return {
+      command: rawInput,
+      exitCode: 0,
+      lines: [
+        `Toolchain Adapters (${items.length} declared · ${presentCount} detected on host):`,
+        ...items.map(
+          (i) =>
+            `  ${i.available ? '✓' : '·'} ${i.binary.padEnd(10)} ${i.classification.padEnd(19)} ${i.available ? i.version ?? 'installed' : 'missing'}`
+        ),
+      ],
+      json: { total: items.length, present: presentCount, adapters: items },
+    };
+  }
+
+  if (cmd === 'signing') {
+    const targetArg = (getFlag('target') ?? 'web').toLowerCase();
+    const requireReleaseSigning = tokens.includes('--release');
+    const plan = evaluateSigningPlan({
+      targetId: targetArg,
+      artifactPath: getFlag('artifact'),
+      availableToolchains: context?.toolchains,
+      requireReleaseSigning,
+    });
+    return {
+      command: rawInput,
+      exitCode: plan.status === 'unknown-target' ? 1 : 0,
+      lines: [
+        `cpc signing — ${plan.targetId} (${plan.provider ?? 'none'})`,
+        `  Status:    ${plan.status} (${plan.signingStatus})`,
+        ...(plan.binary ? [`  Tool:      ${plan.binary} (${plan.toolAvailable ? 'detected' : 'missing on host'})`] : []),
+        ...(plan.missingEnvVars.length > 0 ? [`  Missing:   ${plan.missingEnvVars.join(', ')}`] : []),
+        ...(plan.argvPreview.length > 0 ? [`  Command:   ${plan.binary} ${plan.argvPreview.join(' ')}`] : []),
+        `  Note:      ${plan.note}`,
+      ],
+      json: plan,
+    };
+  }
+
+  if (cmd === 'ir') {
+    const layer = (getFlag('layer') ?? 'vlir').toLowerCase();
+    const archArg = (getFlag('arch') ?? 'x86-64').toLowerCase();
+    if (layer !== 'vuir' && layer !== 'vlir' && layer !== 'vmir') {
+      return {
+        command: rawInput,
+        exitCode: 1,
+        lines: [`Invalid IR layer "${layer}". Expected vuir, vlir, or vmir.`],
+      };
+    }
+    if (archArg !== 'x86-64' && archArg !== 'arm64') {
+      return {
+        command: rawInput,
+        exitCode: 1,
+        lines: [`Invalid arch "${archArg}". Expected x86-64 or arm64.`],
+      };
+    }
+    const sourceFile = getFlag('file') ?? context?.activeFileName ?? 'src/math.ts';
+    const source =
+      context?.activeSource ?? 'export function add(a: number, b: number): number {\n  return a + b;\n}\nexport const answer = 42;\n';
+    const langId = (getFlag('language') ?? 'typescript').toLowerCase();
+    const compiled = compileSource({ source, fileName: sourceFile, languageId: langId, targetId: 'linux-x64', optimize: true });
+    if (layer === 'vuir') {
+      return {
+        command: rawInput,
+        exitCode: 0,
+        lines: [
+          `cpc ir --layer vuir — ${sourceFile}`,
+          `  VUIR v${compiled.vuir.vuirVersion} · ${compiled.vuir.metadata.nodeCount} node(s)`,
+        ],
+        json: compiled.vuir,
+      };
+    }
+    const vlirRaw = lowerVuirToVlir(compiled.vuir, source);
+    const vlirOpt = optimizeVlir(vlirRaw);
+    if (layer === 'vlir') {
+      return {
+        command: rawInput,
+        exitCode: 0,
+        lines: [
+          `cpc ir --layer vlir — ${sourceFile}`,
+          `  VLIR v${vlirOpt.module.vlirVersion} · ${vlirOpt.module.functions.length} fn(s) · ${vlirOpt.instructionsAfter} inst(s) (folded ${vlirOpt.constantsFolded}, simplified ${vlirOpt.algebraicSimplifications})`,
+          ...(vlirOpt.module.skippedDeclarations.length > 0
+            ? [`  Skipped:   ${vlirOpt.module.skippedDeclarations.join(', ')}`]
+            : []),
+        ],
+        json: vlirOpt.module,
+      };
+    }
+    const vmir = lowerVlirToVmir(vlirOpt.module, archArg);
+    return {
+      command: rawInput,
+      exitCode: 0,
+      lines: [
+        `cpc ir --layer vmir --arch ${archArg} — ${sourceFile}`,
+        `  VMIR v${vmir.vmirVersion} (${vmir.abi}) · ${vmir.functions.length} fn(s) · ${vmir.metadata.instructionCount} inst(s)`,
+      ],
+      json: vmir,
+    };
+  }
+
+  if (cmd === 'native') {
+    const archArg = (getFlag('arch') ?? 'x86-64').toLowerCase();
+    const fmtArg = (getFlag('format') ?? 'elf64').toLowerCase();
+    if (archArg !== 'x86-64' && archArg !== 'arm64') {
+      return { command: rawInput, exitCode: 1, lines: [`Invalid --arch "${archArg}". Expected x86-64 or arm64.`] };
+    }
+    if (fmtArg !== 'elf64' && fmtArg !== 'pe-coff' && fmtArg !== 'macho64') {
+      return { command: rawInput, exitCode: 1, lines: [`Invalid --format "${fmtArg}". Expected elf64, pe-coff, or macho64.`] };
+    }
+    const sourceFile = getFlag('file') ?? context?.activeFileName ?? 'src/math.ts';
+    const source =
+      context?.activeSource ?? 'export function add(a: number, b: number): number {\n  return a + b;\n}\nexport const answer = 42;\n';
+    const langId = (getFlag('language') ?? 'typescript').toLowerCase();
+    const compiled = compileSource({ source, fileName: sourceFile, languageId: langId, targetId: archArg === 'arm64' ? 'linux-arm64' : 'linux-x64', optimize: true });
+    const vlir = optimizeVlir(lowerVuirToVlir(compiled.vuir, source)).module;
+    const emitted = emitNativeObject(vlir, {
+      arch: archArg as NativeArch,
+      format: fmtArg as NativeObjectFormat,
+    });
+    return {
+      command: rawInput,
+      exitCode: emitted.ok ? 0 : 1,
+      lines: [
+        `cpc native — ${emitted.format} (${emitted.arch})`,
+        `  Bytes:     ${emitted.byteLength}`,
+        `  Symbols:   ${emitted.symbols.map((s) => `${s.name} (+${s.offset}, ${s.size}B)`).join(', ') || 'none'}`,
+        ...(emitted.skippedFunctions.length > 0 ? [`  Skipped:   ${emitted.skippedFunctions.join(', ')}`] : []),
+        `  Note:      ${emitted.note}`,
+      ],
+      json: {
+        ok: emitted.ok,
+        arch: emitted.arch,
+        format: emitted.format,
+        byteLength: emitted.byteLength,
+        symbols: emitted.symbols,
+        skippedFunctions: emitted.skippedFunctions,
+        diagnostics: emitted.diagnostics,
+        note: emitted.note,
+      },
+    };
+  }
+
+  if (cmd === 'link') {
+    const entryName = getFlag('entry') ?? 'main';
+    const rawArch = (getFlag('arch') ?? 'x86-64').toLowerCase();
+    const arch = rawArch === 'arm64' || rawArch === 'aarch64' ? 'arm64' : 'x86-64';
+    const sourceFile = getFlag('file') ?? context?.activeFileName ?? 'src/main.c';
+    const inferredLang = inferLanguageFromFileName(sourceFile);
+    const langId = (getFlag('language') ?? (inferredLang?.languageId || 'c')).toLowerCase();
+    const source = context?.activeSource ?? 'int main(void) {\n  return 42;\n}\n';
+    const parsed = parseLanguageToVlir({ languageId: langId, fileName: sourceFile, source });
+    const vlir = parsed.ok
+      ? optimizeVlir(parsed.vlir).module
+      : optimizeVlir(lowerVuirToVlir(compileSource({ source, fileName: sourceFile, languageId: langId, targetId: arch === 'arm64' ? 'linux-arm64' : 'linux-x64', optimize: true }).vuir, source)).module;
+    const linked = linkElf64Executable(vlir, { entryName, arch });
+    return {
+      command: rawInput,
+      exitCode: linked.ok ? 0 : 1,
+      lines: [
+        `cpc link — ELF64 static executable (linux-${arch}, zero libc)`,
+        `  Entry:     _start -> ${linked.entrySymbol} @ 0x${linked.entryPoint.toString(16)}`,
+        `  Arch:      ${linked.arch}`,
+        `  Bytes:     ${linked.byteLength}`,
+        `  Symbols:   ${linked.linkedSymbols.map((s) => `${s.name} (0x${s.vaddr.toString(16)})`).join(', ') || 'none'}`,
+        `  Note:      ${linked.note}`,
+      ],
+      json: {
+        ok: linked.ok,
+        arch: linked.arch,
+        entryPoint: linked.entryPoint,
+        entrySymbol: linked.entrySymbol,
+        byteLength: linked.byteLength,
+        linkedSymbols: linked.linkedSymbols,
+        skippedFunctions: linked.skippedFunctions,
+        diagnostics: linked.diagnostics,
+        note: linked.note,
+      },
+    };
+  }
+
+  if (cmd === 'wasm-run') {
+    const positional: string[] = [];
+    for (let i = 1; i < tokens.length; i++) {
+      const t = tokens[i];
+      if (t.startsWith('--')) {
+        if (!t.includes('=') && i + 1 < tokens.length && !tokens[i + 1].startsWith('--')) i++;
+        continue;
+      }
+      positional.push(t);
+    }
+    const exportName = positional[0];
+    if (!exportName) {
+      return { command: rawInput, exitCode: 1, lines: ['Usage: cpc wasm-run <exportName> [intArg1 intArg2 ...] [--file <f>]'] };
+    }
+    const args = positional.slice(1).map((a) => Number(a));
+    if (args.some((n) => !Number.isFinite(n))) {
+      return { command: rawInput, exitCode: 1, lines: ['All wasm-run arguments must be finite integers.'] };
+    }
+    const sourceFile = getFlag('file') ?? context?.activeFileName ?? 'src/math.ts';
+    const source =
+      context?.activeSource ?? 'export function add(a: number, b: number): number {\n  return a + b;\n}\nexport const answer = 42;\n';
+    const langId = (getFlag('language') ?? 'typescript').toLowerCase();
+    const compiled = compileSource({ source, fileName: sourceFile, languageId: langId, targetId: 'wasm32-wasi', optimize: true });
+    const wasmRes = compileVuirToWasm(compiled.vuir, source);
+    if (!wasmRes.ok) {
+      return { command: rawInput, exitCode: 1, lines: [wasmRes.note], json: wasmRes };
+    }
+    const exec = executeWasmInternal(wasmRes.bytes, exportName, args);
+    return {
+      command: rawInput,
+      exitCode: exec.ok ? 0 : 1,
+      lines: [
+        `cpc wasm-run ${exportName}(${args.join(', ')}) [${exec.engine}]`,
+        exec.ok ? `  Result:    ${exec.value} (${exec.steps} step(s))` : `  Error:     ${exec.error}`,
+      ],
+      json: { exportName, args, ...exec },
+    };
+  }
+
+  if (cmd === 'provenance') {
+    const report = auditProvenancePolicy();
+    return {
+      command: rawInput,
+      exitCode: 0,
+      lines: [
+        `${report.policyName}`,
+        `  Core 3P Runtime Deps: ${report.coreThirdPartyRuntimeDependencies}`,
+        `  Registered Engines:   ${report.totalRegisteredEngines} (implemented=${report.statusBreakdown.implemented}, partial=${report.statusBreakdown.partial}, planned=${report.statusBreakdown.planned})`,
+        `  Bootstrap Only:       ${report.bootstrapDependencies.map((b) => b.name).join(', ')}`,
+        ...report.engines.map((e) => `  [${e.status.padEnd(11)}] ${e.policyEngine} (${e.ownership})`),
+      ],
+      json: report,
+    };
+  }
+
   if (cmd === 'clean') {
     return {
       command: rawInput,
@@ -1510,5 +1989,105 @@ export function runCliCommand(
     command: rawInput,
     exitCode: 1,
     lines: [`Unknown command "${cmd}". Run "cpc help" to view available commands.`],
+  };
+}
+
+export interface BenchmarkEntry {
+  languageId: string;
+  targetId: string;
+  fileName: string;
+  inputBytes: number;
+  vuirNodes: number;
+  minMs: number;
+  medianMs: number;
+  p95Ms: number;
+  maxMs: number;
+  bytesPerMs: number;
+}
+
+export interface BenchmarkReport {
+  ok: boolean;
+  error?: string;
+  compilerVersion: string;
+  iterations: number;
+  optimize: boolean;
+  note: string;
+  entries: BenchmarkEntry[];
+}
+
+export function benchmarkCompiler(options?: {
+  languageId?: string;
+  iterations?: number;
+  optimize?: boolean;
+}): BenchmarkReport {
+  const iterations = Math.max(1, Math.min(50, Math.floor(options?.iterations ?? 10)));
+  const optimize = options?.optimize ?? true;
+  const note =
+    'Measured live on the current runtime for Valdevra Core frontend/VUIR processing only (excludes external native toolchain execution).';
+
+  let samples = SAMPLE_FILES.filter((s, idx, arr) => arr.findIndex((x) => x.languageId === s.languageId) === idx);
+  if (options?.languageId) {
+    const wanted = options.languageId.toLowerCase();
+    samples = samples.filter((s) => s.languageId === wanted);
+    if (samples.length === 0) {
+      return {
+        ok: false,
+        error: `Unknown language "${options.languageId}". Run "cpc languages".`,
+        compilerVersion: COMPILER_VERSION,
+        iterations,
+        optimize,
+        note,
+        entries: [],
+      };
+    }
+  }
+
+  const now = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
+  const entries: BenchmarkEntry[] = samples.map((sample) => {
+    const durations: number[] = [];
+    let lastBytes = 0;
+    let lastNodes = 0;
+    for (let i = 0; i < iterations; i++) {
+      const start = now();
+      const res = compileSource({
+        source: sample.content,
+        fileName: sample.fileName,
+        languageId: sample.languageId,
+        targetId: sample.defaultTarget,
+        optimize,
+      });
+      const elapsed = Math.max(0.001, now() - start);
+      durations.push(elapsed);
+      lastBytes = res.manifest.inputBytes;
+      lastNodes = res.vuir.metadata.nodeCount;
+    }
+    durations.sort((a, b) => a - b);
+    const minMs = Number(durations[0].toFixed(3));
+    const maxMs = Number(durations[durations.length - 1].toFixed(3));
+    const medianMs = Number(durations[Math.floor((durations.length - 1) / 2)].toFixed(3));
+    const p95Idx = Math.min(durations.length - 1, Math.ceil(durations.length * 0.95) - 1);
+    const p95Ms = Number(durations[p95Idx].toFixed(3));
+    const bytesPerMs = Number((lastBytes / Math.max(0.001, medianMs)).toFixed(1));
+    return {
+      languageId: sample.languageId,
+      targetId: sample.defaultTarget,
+      fileName: sample.fileName,
+      inputBytes: lastBytes,
+      vuirNodes: lastNodes,
+      minMs,
+      medianMs,
+      p95Ms,
+      maxMs,
+      bytesPerMs,
+    };
+  });
+
+  return {
+    ok: true,
+    compilerVersion: COMPILER_VERSION,
+    iterations,
+    optimize,
+    note,
+    entries,
   };
 }

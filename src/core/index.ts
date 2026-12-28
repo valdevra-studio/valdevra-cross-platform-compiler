@@ -29,14 +29,26 @@ export {
 } from './compiler';
 
 export {
+  benchmarkCompiler,
   buildModuleGraph,
   compileSource,
   createCompilationCache,
   createExportPlan,
   deterministicDigest,
   runCliCommand,
+  type BenchmarkEntry,
+  type BenchmarkReport,
   type CompilationCache,
 } from './pipeline';
+
+export {
+  ECOSYSTEM_FILE_NAMES,
+  inspectProjectEcosystems,
+  isEcosystemManifestFile,
+  type DetectedEcosystem,
+  type EcosystemFileInput,
+  type EcosystemReport,
+} from './packages';
 
 export {
   countVuirNodes,
@@ -85,6 +97,122 @@ export {
   type WorkspaceFile,
   type WorkspaceSnapshot,
 } from './workspace';
+
+export {
+  compileVuirToWasm,
+  createWasiMemoryHost,
+  encodeSignedLeb128,
+  encodeUnsignedLeb128,
+  executeWasmInternal,
+  inspectWasmBinary,
+  parseWatSubset,
+  validateWasmInternal,
+  type WasmCompileResult,
+  type WasmExecResult,
+  type WasmExportInfo,
+  type WasmInspection,
+  type WasmLoweredFunction,
+  type WasmSectionInfo,
+  type WasmValidationReport,
+} from './wasm';
+
+export {
+  inspectElf64Executable,
+  linkElf64Executable,
+  type Elf64ExecutableInspection,
+  type Elf64LinkResult,
+} from './linker';
+
+export {
+  parseLanguageToVlir,
+  type MultiLangLowerResult,
+  type SupportedFrontendLang,
+} from './frontend_parsers';
+
+export {
+  VLIR_VERSION,
+  countVlirInstructions,
+  deserializeVlir,
+  lowerVuirToVlir,
+  optimizeVlir,
+  serializeVlir,
+  validateVlir,
+  type VlirBasicBlock,
+  type VlirBinaryOp,
+  type VlirFunction,
+  type VlirInstruction,
+  type VlirModule,
+  type VlirOptimizeResult,
+  type VlirParam,
+  type VlirType,
+} from './vlir';
+
+export {
+  ARM64_ALLOCATABLE_REGS_32,
+  ARM64_PARAM_REGS_32,
+  VMIR_VERSION,
+  X86_64_ALLOCATABLE_REGS_32,
+  X86_64_PARAM_REGS_32,
+  deserializeVmir,
+  lowerVlirToVmir,
+  serializeVmir,
+  validateVmir,
+  type VmirAbi,
+  type VmirArch,
+  type VmirFunction,
+  type VmirInstruction,
+  type VmirModule,
+  type VmirOperand,
+} from './vmir';
+
+export {
+  emitNativeObject,
+  encodeArm64Function,
+  encodeX86_64Function,
+  inspectNativeObject,
+  type EncodedFunction,
+  type NativeArch,
+  type NativeEmitResult,
+  type NativeObjectFormat,
+  type NativeObjectInspection,
+} from './native';
+
+export {
+  BOOTSTRAP_DEPENDENCIES,
+  COMPONENT_PROVENANCE_REGISTER,
+  auditProvenancePolicy,
+  type BootstrapDependency,
+  type ComponentProvenance,
+  type ProvenanceAuditReport,
+  type ProvenanceStatus,
+} from './provenance';
+
+export {
+  TOOLCHAIN_ADAPTERS,
+  evaluateAdapterPlan,
+  getAdapterById,
+  parseCompilerDiagnostics,
+  type AdapterArgvParams,
+  type AdapterCapability,
+  type AdapterExecutionPlan,
+  type ToolchainAdapterSpec,
+} from './adapters';
+
+export {
+  abiExtensionForFormat,
+  generateAbiStub,
+  sanitizeIdent,
+  type AbiFormat,
+  type AbiStubResult,
+} from './abi';
+
+export {
+  SIGNING_PROVIDERS,
+  evaluateSigningPlan,
+  type SigningPlanResult,
+  type SigningProviderId,
+  type SigningProviderSpec,
+} from './signing';
 
 export type {
   AppProfile,

@@ -6,6 +6,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Menu, X } from 'lucide-react';
 import { bundleWebProject } from './core/bundler';
+import { isEcosystemManifestFile } from './core/packages';
 import { compileSource, createCompilationCache } from './core/pipeline';
 import { SAMPLE_FILES, type SampleFile } from './core/samples';
 import type { CompilationResult, ToolchainStatus } from './core/types';
@@ -207,6 +208,14 @@ export default function App() {
           languageId: s.languageId,
           content: fileBuffers[s.id] ?? s.content,
         })),
+    [workspaceFiles, fileBuffers]
+  );
+
+  const ecosystemFiles = useMemo(
+    () =>
+      workspaceFiles
+        .filter((f) => isEcosystemManifestFile(f.fileName))
+        .map((f) => ({ fileName: f.fileName, content: fileBuffers[f.id] ?? f.content })),
     [workspaceFiles, fileBuffers]
   );
 
@@ -618,6 +627,7 @@ export default function App() {
             activeFileName={fileName}
             activeSource={source}
             webBundle={webBundle}
+            ecosystemFiles={ecosystemFiles}
           />
         )}
       </main>

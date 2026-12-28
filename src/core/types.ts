@@ -185,6 +185,7 @@ export interface ModuleGraphEdge {
   to: string;
   specifier: string;
   resolved: boolean;
+  isDynamic?: boolean;
 }
 
 export interface ModuleGraph {

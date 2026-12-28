@@ -177,6 +177,7 @@ export function runJsTsFrontend(
   let insideInterfaceBlock = false;
   let interfaceBraceDepth = 0;
   let insideTypeContinuation = false;
+  let insideBlockComment = false;
   let constantsFolded = 0;
   let deadCodeRemoved = 0;
 
@@ -185,6 +186,49 @@ export function runJsTsFrontend(
       .replace(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`/g, '')
       .replace(/\/\*.*?\*\//g, '')
       .replace(/\/\/.*$/, '');
+
+  const advanceBlockComment = (line: string, startInBlock: boolean): { endInBlock: boolean; hasCode: boolean } => {
+    let inBlock = startInBlock;
+    let inStr: string | null = null;
+    let hasCode = false;
+    for (let idx = 0; idx < line.length; idx++) {
+      const ch = line[idx];
+      const next = line[idx + 1];
+      if (inBlock) {
+        if (ch === '*' && next === '/') {
+          inBlock = false;
+          idx += 1;
+        }
+        continue;
+      }
+      if (inStr) {
+        hasCode = true;
+        if (ch === '\\') {
+          idx += 1;
+        } else if (ch === inStr) {
+          inStr = null;
+        }
+        continue;
+      }
+      if (ch === '/' && next === '*') {
+        inBlock = true;
+        idx += 1;
+        continue;
+      }
+      if (ch === '/' && next === '/') {
+        break;
+      }
+      if (ch === '"' || ch === "'" || ch === '`') {
+        inStr = ch;
+        hasCode = true;
+        continue;
+      }
+      if (ch !== ' ' && ch !== '\t' && ch !== '\r') {
+        hasCode = true;
+      }
+    }
+    return { endInBlock: inBlock, hasCode };
+  };
 
   const countBraceDelta = (line: string): number => {
     const clean = stripStringsAndLineComments(line);
@@ -196,7 +240,11 @@ export function runJsTsFrontend(
     const rawLine = lines[i];
     const trimmed = rawLine.trim();
 
-    if (trimmed === '' || trimmed.startsWith('//')) {
+    const commentState = advanceBlockComment(rawLine, insideBlockComment);
+    const wasInBlock = insideBlockComment;
+    insideBlockComment = commentState.endInBlock;
+
+    if (trimmed === '' || trimmed.startsWith('//') || ((wasInBlock || trimmed.startsWith('/*')) && !commentState.hasCode)) {
       if (insideTypeContinuation && trimmed === '') {
         insideTypeContinuation = false;
       }
@@ -452,13 +500,21 @@ export function runJsTsFrontend(
       const commentSeg = commentIdx >= 0 ? maskedLine.slice(commentIdx) : '';
 
       if (isTs && !isModuleAliasLine) {
+        const stripParamTypes = (params: string): string =>
+          params
+            .replace(/\b([A-Za-z_]\w*)\?\s*:\s*[^,)=}]+/g, '$1')
+            .replace(
+              /(\b[A-Za-z_]\w*)\s*:\s*(?:string|number|boolean|void|unknown|never|any|object|Record<[^>]+>|Array<[^>]+>|[A-Z][A-Za-z0-9_]*(?:\[\])?)(?=\s*[,)=]|$)/g,
+              '$1',
+            );
         codeSeg = codeSeg
           .replace(/(\b(?:const|let|var)\s+[A-Za-z_]\w*)\s*:\s*[^=;,)]+(?=\s*=)/g, '$1')
-          .replace(/\(([^()]*)\)\s*:\s*[A-Za-z0-9_<>\[\]|&\s.]+(?=\s*\{|\s*=>)/g, '($1)')
-          .replace(/^\s*\)\s*:\s*[A-Za-z0-9_<>\[\]|&\s.]+(?=\s*\{)/g, ')')
-          .replace(/\bas\s+(?:const|[A-Za-z_][\w.<>\[\]|&\s]*)(?=[;,)\]}])/g, '')
-          .replace(/\b([A-Za-z_]\w*)\?\s*:\s*[^,)=}]+/g, '$1')
-          .replace(/([A-Za-z_]\w*)\s*:\s*(?:string|number|boolean|void|unknown|never|any|object|Record<[^>]+>|Array<[^>]+>|[A-Z][A-Za-z0-9_]*(?:\[\])?)(?=\s*[,)=]|$)/g, '$1');
+          .replace(
+            /\b(?:if|for|while|switch|catch|with)\s*\(|\(([^()]*)\)(?:\s*:\s*[A-Za-z0-9_<>\[\]|&\s.,]+?)?(\s*)(?=\{|=>)/g,
+            (full, params?: string, ws?: string) => (params === undefined ? full : `(${stripParamTypes(params)})${ws ?? ''}`),
+          )
+          .replace(/^\s*\)\s*:\s*[A-Za-z0-9_<>\[\]|&\s.,]+(?=\s*\{)/g, ')')
+          .replace(/\bas\s+(?:const|[A-Za-z_][\w.<>\[\]|&\s]*)(?=[;,)\]}])/g, '');
       }
 
       if (optimize) {
@@ -744,7 +800,11 @@ export function runCssFrontend(
   const dependencies: string[] = [];
   let idx = 0;
 
-  const commentMasked = source.replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, ' '));
+  // Mask strings first so comment-like sequences inside quoted strings (e.g. content: "/* keep */") are preserved
+  const commentMasked = source.replace(
+    /"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\/\*[\s\S]*?\*\//g,
+    (m) => (m.startsWith('/*') ? m.replace(/[^\n]/g, ' ') : m)
+  );
   const atImportRe = /@import\s+(?:url\(\s*)?['"]?([^'"\s;)]+)['"]?\s*\)?/gi;
   let impMatch: RegExpExecArray | null;
   while ((impMatch = atImportRe.exec(commentMasked)) !== null) {
@@ -774,6 +834,18 @@ export function runCssFrontend(
       name: selector.slice(0, 80),
       location: { file: fileName, ...loc },
     });
+
+    if (!body) {
+      diagnostics.push({
+        code: 'CSS-003',
+        severity: 'info',
+        category: 'optimization',
+        message: `Empty CSS ruleset "${selector}".`,
+        location: { file: fileName, ...loc },
+        suggestion: 'Remove empty rulesets to reduce emitted stylesheet bytes.',
+      });
+      continue;
+    }
 
     const props = new Set<string>();
     const decls = body.split(';').map((d) => d.trim()).filter(Boolean);
@@ -807,8 +879,8 @@ export function runCssFrontend(
   if (optimize) {
     const strings: string[] = [];
     outputCode = source
-      .replace(/\/\*[\s\S]*?\*\//g, '')
-      .replace(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'/g, (m) => {
+      .replace(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\/\*[\s\S]*?\*\//g, (m) => {
+        if (m.startsWith('/*')) return '';
         const token = `__VDV_STR_${strings.length}__`;
         strings.push(m);
         return token;
@@ -1004,11 +1076,26 @@ export function runPhpFrontend(
     });
   }
 
-  const lines = source.split('\n');
-  lines.forEach((line, idx) => {
+  // Mask quoted strings and multi-line /* ... */ block comments (preserving newlines for accurate line numbers)
+  const phpCodeMasked = source.replace(
+    /'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|\/\*[\s\S]*?\*\/|\/\/[^\n]*|#(?![\[])[^\n]*/g,
+    (m) => {
+      if (m.startsWith('/*') || m.startsWith('//') || m.startsWith('#')) {
+        return m.replace(/[^\n]/g, ' ');
+      }
+      return m;
+    }
+  );
+  const phpNoStringsNoComments = source.replace(
+    /'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|\/\*[\s\S]*?\*\/|\/\/[^\n]*|#(?![\[])[^\n]*/g,
+    (m) => m.replace(/[^\n]/g, ' ')
+  );
+
+  const maskedLines = phpCodeMasked.split('\n');
+  maskedLines.forEach((line, idx) => {
     const t = line.trim();
     const ln = idx + 1;
-    if (t.startsWith('//') || t.startsWith('#') || t.startsWith('/*')) return;
+    if (!t) return;
 
     const ns = t.match(/^namespace\s+([^;]+);/);
     if (ns) {
@@ -1040,11 +1127,7 @@ export function runPhpFrontend(
     }
   });
 
-  const phpCodeOnly = source
-    .replace(/\/\*[\s\S]*?\*\//g, ' ')
-    .replace(/(^|\s)(?:\/\/|#(?![\[]))[^\n]*/g, '$1');
-
-  if (!/declare\s*\(\s*strict_types\s*=\s*1\s*\)\s*;/.test(phpCodeOnly)) {
+  if (!/declare\s*\(\s*strict_types\s*=\s*1\s*\)\s*;/.test(phpNoStringsNoComments)) {
     diagnostics.push({
       code: 'PHP-002',
       severity: 'info',
@@ -1063,9 +1146,10 @@ export function runPhpFrontend(
   });
 
   const outputCode = optimize
-    ? lines
+    ? phpCodeMasked
+        .split('\n')
         .map((l) => l.trim())
-        .filter((l) => l && !l.startsWith('//') && !(l.startsWith('#') && !l.startsWith('#[')))
+        .filter(Boolean)
         .join('\n')
     : source;
 
@@ -1117,10 +1201,57 @@ export function runAdapterInspectorFrontend(
   const exports: string[] = [];
   let seq = 0;
 
+  const supportsBlockComments = !['python', 'ruby', 'elixir', 'erlang', 'lua', 'perl', 'r'].includes(language.id);
+  let inBlockComment = false;
   const lines = source.split('\n');
   lines.forEach((raw, idx) => {
-    const t = raw.trim();
     const ln = idx + 1;
+    let working = raw;
+    if (supportsBlockComments) {
+      let cleaned = '';
+      let cursor = 0;
+      while (cursor < working.length) {
+        if (inBlockComment) {
+          const endIdx = working.indexOf('*/', cursor);
+          if (endIdx === -1) {
+            cursor = working.length;
+            break;
+          }
+          inBlockComment = false;
+          cursor = endIdx + 2;
+        } else {
+          const ch = working[cursor];
+          if (ch === '"') {
+            cleaned += ch;
+            cursor += 1;
+            while (cursor < working.length) {
+              const sc = working[cursor];
+              cleaned += sc;
+              if (sc === '\\' && cursor + 1 < working.length) {
+                cleaned += working[cursor + 1];
+                cursor += 2;
+                continue;
+              }
+              cursor += 1;
+              if (sc === '"') break;
+            }
+            continue;
+          }
+          if (ch === '/' && working[cursor + 1] === '/') {
+            break;
+          }
+          if (ch === '/' && working[cursor + 1] === '*') {
+            inBlockComment = true;
+            cursor += 2;
+            continue;
+          }
+          cleaned += ch;
+          cursor += 1;
+        }
+      }
+      working = cleaned;
+    }
+    const t = working.trim();
     if (
       !t ||
       t.startsWith('//') ||

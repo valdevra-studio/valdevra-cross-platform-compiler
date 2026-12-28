@@ -34,6 +34,7 @@ export interface WebBundleResult {
   hashedSourceMapFile: string;
   sourceMapJson: string;
   assets: BundleAsset[];
+  dynamicChunks: string[];
   graph: ModuleGraph;
   diagnostics: Diagnostic[];
   treeShaking: {
@@ -194,22 +195,20 @@ function extractNamedExports(code: string): string[] {
 function extractNamedImports(code: string): { names: string[]; hasWildcard: boolean } {
   const names: string[] = [];
   let hasWildcard = false;
-  const masked = code
-    .replace(/\/\*[\s\S]*?\*\//g, ' ')
-    .replace(/(^|[^:])\/\/.*$/gm, '$1');
-  const namedRe = /\b(?:import|export)\s+\{([^}]+)\}\s+from\s+['"][^'"]+['"]/g;
+  const tokenRe =
+    /\/\*[\s\S]*?\*\/|\/\/[^\n]*|`(?:\\.|[^`\\])*`|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\b(?:import|export)\s+type\s+(?:\{[^}]*\}|\*\s+as\s+[A-Za-z_]\w*)\s+from\s+['"][^'"]+['"]|\b(?:import|export)\s+\{([^}]+)\}\s+from\s+['"][^'"]+['"]|\b(?:import|export)\s+\*\s+(?:as\s+[A-Za-z_]\w*\s+)?from\s+['"][^'"]+['"]/g;
   let m: RegExpExecArray | null;
-  while ((m = namedRe.exec(masked)) !== null) {
-    for (const part of m[1].split(',')) {
-      const trimmed = part.trim();
-      if (!trimmed || /^type\s+/.test(trimmed)) continue;
-      const cleaned = trimmed.split(/\s+as\s+/)[0]?.trim();
-      if (cleaned) names.push(cleaned);
+  while ((m = tokenRe.exec(code)) !== null) {
+    if (m[1] !== undefined) {
+      for (const part of m[1].split(',')) {
+        const trimmed = part.trim();
+        if (!trimmed || /^type\s+/.test(trimmed)) continue;
+        const cleaned = trimmed.split(/\s+as\s+/)[0]?.trim();
+        if (cleaned) names.push(cleaned);
+      }
+    } else if (/^(?:import|export)\s+\*/.test(m[0])) {
+      hasWildcard = true;
     }
-  }
-  const starRe = /\b(?:import|export)\s+\*\s+(?:as\s+[A-Za-z_]\w*\s+)?from\s+['"][^'"]+['"]/g;
-  if (starRe.test(masked)) {
-    hasWildcard = true;
   }
   return { names, hasWildcard };
 }
@@ -416,7 +415,7 @@ export function bundleWebProject(
     const sourceForCompile =
       resolvedCssSpecs.size > 0
         ? css.content.replace(
-            /(?:\/\*[\s\S]*?\*\/)|(@import\s+(?:url\(\s*(?:"([^"]+)"|'([^']+)'|([^)\s'"]+))\s*\)|"([^"]+)"|'([^']+)')[^;]*;\s*)/gi,
+            /(?:\/\*[\s\S]*?\*\/)|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|(@import\s+(?:url\(\s*(?:"([^"]+)"|'([^']+)'|([^)\s'"]+))\s*\)|"([^"]+)"|'([^']+)')[^;]*;\s*)/gi,
             (match, _imp, u1, u2, u3, s1, s2) => {
               const spec = u1 ?? u2 ?? u3 ?? s1 ?? s2;
               if (spec && resolvedCssSpecs.has(spec)) return '';
@@ -590,6 +589,10 @@ export function bundleWebProject(
     Number(((typeof performance !== 'undefined' ? performance.now() : Date.now()) - start).toFixed(2))
   );
 
+  const dynamicChunks = Array.from(
+    new Set(graph.edges.filter((e) => e.isDynamic && e.resolved).map((e) => e.to))
+  ).sort();
+
   return {
     ok: !hasErrors,
     entryFile,
@@ -601,6 +604,7 @@ export function bundleWebProject(
     hashedSourceMapFile,
     sourceMapJson,
     assets,
+    dynamicChunks,
     graph,
     diagnostics,
     treeShaking: {

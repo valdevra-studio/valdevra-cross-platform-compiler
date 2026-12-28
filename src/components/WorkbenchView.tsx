@@ -1189,7 +1189,8 @@ export function WorkbenchView({
                         <h3 className="text-sm font-semibold text-[#0F172A]">Web Starter Module Graph</h3>
                       </div>
                       <span className="text-xs font-mono text-[#64748B] tabular-nums">
-                        {webBundle.graph.files.length} files · {webBundle.graph.edges.length} edges ·{' '}
+                        {webBundle.graph.files.length} files · {webBundle.graph.edges.length} edges
+                        {webBundle.dynamicChunks.length > 0 ? ` · ${webBundle.dynamicChunks.length} dynamic` : ''} ·{' '}
                         {webBundle.graph.cycles.length} cycles
                       </span>
                     </div>
@@ -1276,16 +1277,24 @@ export function WorkbenchView({
                           <span
                             className={
                               edge.resolved
-                                ? 'text-[#15803D] shrink-0'
+                                ? edge.isDynamic
+                                  ? 'text-[#1D4ED8] shrink-0'
+                                  : 'text-[#15803D] shrink-0'
                                 : edge.specifier.startsWith('.')
                                 ? 'text-[#B91C1C] shrink-0'
                                 : 'text-[#B45309] shrink-0'
                             }
                           >
                             {edge.resolved
-                              ? 'resolved'
+                              ? edge.isDynamic
+                                ? 'dynamic · resolved'
+                                : 'resolved'
                               : edge.specifier.startsWith('.')
-                              ? 'unresolved'
+                              ? edge.isDynamic
+                                ? 'dynamic · unresolved'
+                                : 'unresolved'
+                              : edge.isDynamic
+                              ? 'dynamic · external'
                               : 'external'}
                           </span>
                         </div>
