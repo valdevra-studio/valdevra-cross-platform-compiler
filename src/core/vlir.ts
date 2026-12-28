@@ -38,6 +38,15 @@ export type VlirInstruction =
   | { op: 'neg'; dest: string; type: VlirType; operand: string }
   | { op: 'bin'; dest: string; type: VlirType; kind: VlirBinaryOp; lhs: string; rhs: string }
   | { op: 'call'; dest?: string; type: VlirType; callee: string; args: string[] }
+  | { op: 'store_local'; slot: string; type: VlirType; value: string }
+  | { op: 'load_local'; dest: string; type: VlirType; slot: string }
+  | { op: 'alloca_array'; slot: string; elemType: VlirType; length: number }
+  | { op: 'load_elem'; dest: string; type: VlirType; slot: string; index: string }
+  | { op: 'store_elem'; slot: string; type: VlirType; index: string; value: string }
+  | { op: 'write_str'; stringId: string }
+  | { op: 'write_err_str'; stringId: string }
+  | { op: 'write_i32'; value: string }
+  | { op: 'read_i32'; dest: string }
   | { op: 'nop' }
   | { op: 'br'; target: string }
   | { op: 'br_if'; cond: string; thenTarget: string; elseTarget: string }
@@ -68,6 +77,7 @@ export interface VlirModule {
   language: string;
   originVuirVersion: string;
   functions: VlirFunction[];
+  strings?: Array<{ id: string; value: string }>;
   skippedDeclarations: string[];
   optimizationPasses: string[];
   metadata: {
@@ -404,6 +414,7 @@ export function validateVlir(module: VlirModule): Diagnostic[] {
     return diagnostics;
   }
 
+  const stringIds = new Set((module.strings ?? []).map((s) => s.id));
   const seenFns = new Set<string>();
   for (const fn of module.functions) {
     if (!fn.name || typeof fn.name !== 'string') {
@@ -491,6 +502,38 @@ export function validateVlir(module: VlirModule): Diagnostic[] {
         } else if (inst.op === 'call') {
           for (const a of inst.args) checkReg(a, block.label);
           if (inst.dest) defined.add(inst.dest);
+        } else if (inst.op === 'store_local') {
+          checkReg(inst.value, block.label);
+        } else if (inst.op === 'load_local') {
+          defined.add(inst.dest);
+        } else if (inst.op === 'alloca_array') {
+          if (!Number.isInteger(inst.length) || inst.length < 1 || inst.length > 4096) {
+            diagnostics.push({
+              code: 'VLIR-008',
+              severity: 'error',
+              category: 'semantic',
+              message: `Function "${fn.name}" block "${block.label}" has invalid array length ${inst.length} for "${inst.slot}".`,
+            });
+          }
+        } else if (inst.op === 'load_elem') {
+          checkReg(inst.index, block.label);
+          defined.add(inst.dest);
+        } else if (inst.op === 'store_elem') {
+          checkReg(inst.index, block.label);
+          checkReg(inst.value, block.label);
+        } else if (inst.op === 'write_str' || inst.op === 'write_err_str') {
+          if (!stringIds.has(inst.stringId)) {
+            diagnostics.push({
+              code: 'VLIR-009',
+              severity: 'error',
+              category: 'semantic',
+              message: `Function "${fn.name}" block "${block.label}" references unknown string literal "${inst.stringId}".`,
+            });
+          }
+        } else if (inst.op === 'write_i32') {
+          checkReg(inst.value, block.label);
+        } else if (inst.op === 'read_i32') {
+          defined.add(inst.dest);
         } else if (inst.op === 'br') {
           if (!blockLabels.has(inst.target)) {
             diagnostics.push({
@@ -670,6 +713,22 @@ export function optimizeVlir(module: VlirModule): VlirOptimizeResult {
         }
         if (inst.op === 'call') {
           out.push({ ...inst, args: inst.args.map(resolve) });
+          continue;
+        }
+        if (inst.op === 'store_local') {
+          out.push({ ...inst, value: resolve(inst.value) });
+          continue;
+        }
+        if (inst.op === 'load_elem') {
+          out.push({ ...inst, index: resolve(inst.index) });
+          continue;
+        }
+        if (inst.op === 'store_elem') {
+          out.push({ ...inst, index: resolve(inst.index), value: resolve(inst.value) });
+          continue;
+        }
+        if (inst.op === 'write_i32') {
+          out.push({ ...inst, value: resolve(inst.value) });
           continue;
         }
         out.push({ ...inst });

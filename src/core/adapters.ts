@@ -9,8 +9,8 @@
  * optional bootstrap and cross-check verification.
  */
 
-import { TOOLCHAIN_SPECS, getCompatibility, getLanguageById, getTargetById } from './registry';
-import type { Diagnostic, ToolchainStatus } from './types';
+import { TOOLCHAIN_SPECS, getCompatibility, getLanguageById, getTargetById } from './registry.ts';
+import type { Diagnostic, ToolchainStatus } from './types.ts';
 
 export type AdapterCapability =
   | 'detect'

@@ -1,0 +1,2386 @@
+VALDEVRA
+
+CROSS-PLATFORM COMPILER (CPC)
+
+MASTER ENGINEERING SPECIFICATION
+
+Independent Compiler Technology · 20 Programming Languages · Native Compilation · Cross-Platform Export · Unified Build Ecosystem · npm Distribution
+
+Organization: Valdevra Studio
+Official Product: Valdevra Cross-Platform Compiler
+Official CLI: "cpc"
+Core Architecture: Independent, modular, zero-mandatory-third-party-runtime-dependency architecture
+Distribution: npm monorepo and independently publishable packages
+Primary Intermediate Representation: VUIR — Valdevra Universal Intermediate Representation
+Additional Intermediate Representations: VLIR — Valdevra Low-Level Intermediate Representation; VMIR — Valdevra Machine Intermediate Representation
+First Production Target: Web
+Required Programming Languages: 20
+Required Operating Systems: Windows, Linux, macOS, Android, iOS
+Initial Processor Architectures: x86-64 and ARM64
+Official Brand Statement:
+
+ONE COMPILER. TWENTY LANGUAGES. NATIVE COMPILATION. FIVE MAJOR OPERATING SYSTEMS. ONE UNIFIED DEVELOPMENT ECOSYSTEM.
+
+---
+
+PART I — PRODUCT VISION AND ENGINEERING PRINCIPLES
+
+1. MISSION
+
+Build Valdevra Cross-Platform Compiler as a professional, independently engineered compiler and application development ecosystem.
+
+Valdevra CPC must provide one unified development environment for working with twenty programming languages, multiple execution models, multiple processor architectures and five major operating systems.
+
+The platform must provide:
+
+- Language-specific compilation.
+- Native machine-code compilation.
+- Virtual-machine bytecode compilation.
+- Managed-runtime compilation.
+- Web compilation.
+- Native application generation.
+- Cross-compilation.
+- WebAssembly and WASI integration.
+- Desktop application export.
+- Mobile application export.
+- Multi-language projects.
+- Language interoperability.
+- Unified project management.
+- Unified diagnostics.
+- Unified build orchestration.
+- Unified optimization infrastructure.
+- Runtime-aware packaging.
+- Plugin-based extensibility.
+- Professional npm distribution.
+
+The compiler must preserve each programming language's original semantics.
+
+It must not artificially convert every language into one universal programming language or force incompatible languages into one backend.
+
+The objective is to develop a compiler platform that independently owns its essential architecture and coordinates the appropriate compilation technology for every supported language and target.
+
+2. ABSOLUTE ENGINEERING PRINCIPLES
+
+All implementations must satisfy the following requirements.
+
+2.1 Lightweight
+
+- Small essential core.
+- Minimal mandatory infrastructure.
+- Low memory consumption.
+- Modular architecture.
+- Lazy loading of optional integrations.
+- Incremental compilation.
+- Efficient caching.
+- Fast startup.
+- Minimal unnecessary abstractions.
+- Efficient resource management.
+
+2.2 Independent
+
+- Independent repository.
+- Independently developed source code.
+- Independently owned core architecture.
+- Independent compiler API.
+- Independent CLI.
+- Independent configuration.
+- Independent build infrastructure.
+- Independent diagnostics.
+- Independent package architecture.
+- Independent release cycle.
+- No dependency on Valdevra.js.
+
+All essential proprietary CPC infrastructure must be developed and maintained by Valdevra Studio.
+
+No third-party implementation may be silently embedded, copied, vendored or delegated to as an internal Valdevra component.
+
+2.3 Compatible
+
+- Preserve programming-language semantics.
+- Respect language versions.
+- Respect runtime versions.
+- Respect ABI specifications.
+- Respect processor architectures.
+- Respect operating-system APIs.
+- Respect platform SDK requirements.
+- Maintain explicit compatibility matrices.
+- Detect incompatible configurations before compilation.
+- Validate generated artifacts against their declared targets.
+
+2.4 Professional
+
+- Clean architecture.
+- Strong interface contracts.
+- Comprehensive documentation.
+- Automated testing.
+- CI/CD.
+- Maintainable source code.
+- Stable public APIs.
+- Versioned specifications.
+- Reproducible releases.
+- Professional error handling.
+
+2.5 Performance
+
+- Efficient compilation.
+- Parallel processing where safe.
+- Incremental builds.
+- Dependency-aware caching.
+- Efficient intermediate representations.
+- Backend-specific optimization.
+- Memory-efficient processing.
+- Benchmark-driven improvements.
+
+2.6 Secure
+
+- Safe source inspection.
+- Plugin isolation.
+- Permission-controlled execution.
+- Filesystem protection.
+- Secure subprocess handling.
+- Dependency integrity.
+- Artifact verification.
+- Supply-chain security.
+- Secret protection.
+- Secure build environments.
+
+2.7 Fast
+
+- Fast CLI startup.
+- Fast project initialization.
+- Fast diagnostics.
+- Fast incremental compilation.
+- Responsive development server.
+- Efficient dependency resolution.
+- Efficient multi-target builds.
+
+2.8 Stable
+
+- Semantic versioning.
+- Backward compatibility.
+- Regression testing.
+- Reproducible builds.
+- Stable plugin contracts.
+- Controlled deprecations.
+- Long-term support strategy.
+- Explicit compatibility guarantees.
+
+Never consider a feature production-ready merely because it works in a demonstration.
+
+---
+
+PART II — INDEPENDENT DEVELOPMENT AND DEPENDENCY GOVERNANCE
+
+3. ZERO-MANDATORY-DEPENDENCY CORE
+
+The essential CPC runtime and published core packages must have zero mandatory third-party runtime dependencies.
+
+Valdevra must independently implement its essential infrastructure wherever technically appropriate.
+
+This includes:
+
+- Compiler orchestration.
+- Configuration.
+- Diagnostics.
+- AST infrastructure.
+- Symbol infrastructure.
+- Semantic interfaces.
+- Type-analysis infrastructure.
+- VUIR.
+- VLIR.
+- VMIR.
+- Transformation infrastructure.
+- Optimization orchestration.
+- Module graph.
+- Dependency graph.
+- Cache engine.
+- Build orchestration.
+- Artifact management.
+- Package management.
+- CLI.
+- Public API.
+- Plugin registry.
+- Backend registry.
+- Compatibility database.
+- Project auditor.
+
+The essential core must start, inspect projects, validate configurations, display diagnostics and execute its internally implemented operations without requiring external compiler installations.
+
+3.1 External implementation prohibition
+
+Do not use third-party implementations as hidden Valdevra compiler components.
+
+Prohibited as internal implementations:
+
+- External parser engines.
+- External AST engines.
+- External semantic engines.
+- External optimization engines.
+- External native code generators.
+- External assemblers.
+- External linkers.
+- External binary engines.
+- External WebAssembly engines.
+- External runtime implementations.
+- External build engines.
+- External package managers as the implementation of Valdevra's own package-management logic.
+
+Public specifications and documentation are permitted as engineering references.
+
+3.2 Optional external toolchain integrations
+
+Recognize that complete compatibility with established languages and platforms may require external toolchains.
+
+Support optional, isolated adapters for:
+
+- CPython.
+- PHP.
+- Java JDK.
+- Kotlin.
+- .NET.
+- Go.
+- Rust.
+- C and C++ toolchains.
+- Swift.
+- Dart.
+- Ruby.
+- Elixir.
+- Erlang.
+- Lua.
+- Perl.
+- R.
+- Android SDK.
+- Android NDK.
+- Apple Xcode and SDKs.
+
+These integrations must be explicitly classified as external toolchain integrations.
+
+They must never be represented as independently implemented Valdevra compiler backends.
+
+3.3 Two compilation ownership modes
+
+Every language and backend must declare one of two primary modes.
+
+Mode A — Valdevra Native Engine
+
+Valdevra independently implements the relevant frontend, semantic infrastructure, lowering, optimization, code generation and execution or output infrastructure.
+
+All supported functionality must be implemented and verified by Valdevra.
+
+Mode B — External Toolchain Integration
+
+Valdevra manages an isolated integration with a documented external compiler or toolchain.
+
+Valdevra independently provides:
+
+- Project discovery.
+- Configuration.
+- Dependency analysis.
+- Toolchain discovery.
+- Compatibility validation.
+- Build planning.
+- Build orchestration.
+- Diagnostics normalization.
+- Artifact management.
+- Export workflow.
+- Target validation.
+
+The actual compilation operation remains attributable to the external toolchain.
+
+3.4 Dependency classification
+
+Every dependency must have one explicit classification:
+
+1. Valdevra-owned internal implementation.
+2. Optional external integration.
+3. Development-only dependency.
+4. Testing-only dependency.
+5. External target toolchain.
+6. Generated-application runtime requirement.
+7. Bootstrap-only dependency.
+8. Platform-provided interface.
+
+Audit direct and transitive dependencies.
+
+Disabling optional integrations must not break the essential core.
+
+4. COMPLETE SOURCE OWNERSHIP
+
+All proprietary CPC implementation code must be originally developed and maintained by Valdevra Studio.
+
+Maintain a source provenance register containing:
+
+- Component.
+- Package.
+- Source files.
+- Implementation owner.
+- Original implementation status.
+- External implementation exposure.
+- Internal dependencies.
+- External dependencies.
+- Licensing status.
+- Generated-code provenance.
+- Test status.
+- Security status.
+- Verification status.
+
+Never claim that third-party compiler technology is independently developed Valdevra technology.
+
+---
+
+PART III — COMPILER SYSTEM ARCHITECTURE
+
+5. REQUIRED INTERNAL SUBSYSTEMS
+
+Develop the compiler platform using independent, interoperable subsystems.
+
+Required architecture:
+
+1. Compiler Core.
+2. Compiler Driver.
+3. Public Compiler API.
+4. Language Frontend Registry.
+5. Lexer Infrastructure.
+6. Parser Infrastructure.
+7. AST Infrastructure.
+8. Semantic Infrastructure.
+9. Type System Infrastructure.
+10. VUIR Engine.
+11. VLIR Engine.
+12. VMIR Engine.
+13. Language-Specific IR Infrastructure.
+14. Transformation Engine.
+15. Optimization Engine.
+16. Backend Registry.
+17. Native Code Generation Engine.
+18. Toolchain Adapter System.
+19. Runtime Adapter System.
+20. Target Platform Registry.
+21. Native Export Engine.
+22. Module Graph.
+23. Dependency Graph.
+24. Build Engine.
+25. Artifact Manager.
+26. Diagnostics Engine.
+27. Package Manager.
+28. Plugin System.
+29. CLI.
+30. Testing Infrastructure.
+31. Benchmarking Infrastructure.
+32. Documentation Infrastructure.
+33. Compatibility Database.
+34. Project Auditor.
+
+Each subsystem must have:
+
+- Defined responsibilities.
+- Explicit interfaces.
+- Versioning requirements.
+- Error-handling rules.
+- Unit tests.
+- Integration tests.
+- Documentation.
+- Security requirements.
+- Performance requirements.
+
+Avoid circular dependencies.
+
+Use dependency injection and capability-based interfaces where appropriate.
+
+The compiler core must not depend on specific language implementations.
+
+6. INTERNAL ARCHITECTURAL BOUNDARIES
+
+Establish strict package boundaries.
+
+The dependency direction must generally follow:
+
+Public API and CLI → Compiler Driver → Internal Services → Language Frontends and Backends → Target Interfaces.
+
+Language implementations must not introduce unnecessary dependencies into the core.
+
+Backends must implement explicit contracts.
+
+Toolchain adapters must remain isolated.
+
+Optional plugins must not become mandatory core dependencies.
+
+Every module must declare its responsibilities and permitted dependencies.
+
+---
+
+PART IV — THE TWENTY LANGUAGE ECOSYSTEM
+
+7. OFFICIAL PROGRAMMING-LANGUAGE MATRIX
+
+All twenty languages are required product targets.
+
+#| Language| Primary execution model
+1| TypeScript| JavaScript runtime
+2| JavaScript| Browser / Node.js
+3| PHP| PHP CLI / PHP-FPM
+4| Python| CPython
+5| Java| JVM
+6| C#| .NET
+7| Go| Native executable
+8| Rust| Native / WebAssembly
+9| Ruby| Ruby runtime
+10| Kotlin| JVM / Kotlin Native
+11| Swift| Native platform toolchains
+12| Dart| Dart runtime / AOT / Flutter
+13| C| Native machine code
+14| C++| Native machine code
+15| Scala| JVM
+16| Elixir| BEAM
+17| Erlang| BEAM
+18| Lua| Lua VM
+19| Perl| Perl runtime
+20| R| R runtime
+
+HTML, CSS and JSON are additional Web document and data frontends.
+
+They do not count toward the twenty programming languages.
+
+8. LANGUAGE IMPLEMENTATION CONTRACT
+
+Every language integration must declare:
+
+- Language identity.
+- Supported language versions.
+- File extensions.
+- Grammar.
+- Frontend implementation.
+- Parser implementation.
+- Semantic-analysis strategy.
+- Type-analysis strategy.
+- Dependency resolution.
+- Compilation ownership mode.
+- Backend.
+- Runtime.
+- Toolchain.
+- Supported targets.
+- Output artifacts.
+- Debugging capabilities.
+- Optimization capabilities.
+- Known limitations.
+
+Each integration must implement a stable interface to the compiler driver.
+
+8.1 Language correctness
+
+Preserve the actual semantics of each language.
+
+Examples:
+
+- Rust ownership, borrowing and lifetimes.
+- C and C++ memory and ABI behavior.
+- Java and C# type systems.
+- Kotlin null safety and coroutines.
+- Swift protocols and concurrency.
+- Python dynamic semantics.
+- Ruby blocks and metaprogramming.
+- Elixir and Erlang concurrency and macros.
+- Scala type-system behavior.
+
+Do not simplify language behavior merely to fit a universal intermediate representation.
+
+8.2 Language-specific implementations
+
+Each language must have its own implementation strategy.
+
+Shared components are permitted only when their semantics are compatible.
+
+A language must not be declared supported merely because its source can be translated into another language.
+
+8.3 Individual language requirements
+
+TypeScript
+
+- Parsing.
+- Type checking.
+- Semantic diagnostics.
+- Module resolution.
+- JavaScript generation.
+- Declaration generation.
+- Source maps.
+- Browser and Node.js compatibility.
+- Incremental compilation.
+
+JavaScript
+
+- ECMAScript parsing.
+- Module graph.
+- Syntax transformations.
+- Tree shaking.
+- Dead-code elimination.
+- Minification.
+- Code splitting.
+- Dynamic imports.
+- Source maps.
+- Browser and Node.js targets.
+
+PHP
+
+- PHP frontend.
+- Namespaces.
+- Classes.
+- Interfaces.
+- Traits.
+- Attributes.
+- Supported type declarations.
+- Dependency analysis.
+- Valid PHP output.
+- Composer integration.
+- CLI and FPM runtime compatibility.
+- Runtime testing.
+
+Python
+
+- Python syntax and semantics.
+- Scope resolution.
+- Imports.
+- Runtime compatibility.
+- Type-analysis integration where supported.
+- CPython source and bytecode workflows.
+- Packaging.
+- Runtime diagnostics.
+
+Java
+
+- Java language support.
+- Semantic analysis.
+- Type checking.
+- Generics.
+- Annotation processing compatibility.
+- Module resolution.
+- JVM bytecode.
+- Class files.
+- JAR packaging.
+- Debugging metadata.
+- JVM version compatibility.
+
+C#
+
+- C# language support.
+- Semantic analysis.
+- Type checking.
+- Generics.
+- Language-version compatibility.
+- .NET integration.
+- IL and assembly output.
+- Runtime compatibility.
+- Native AOT where supported.
+
+Go
+
+- Go frontend integration.
+- Type checking.
+- Package and module resolution.
+- Generics.
+- Native compilation.
+- Linking.
+- Cross-compilation.
+- Executable generation.
+- Architecture and OS compatibility.
+
+Rust
+
+- Rust frontend integration.
+- Ownership and borrowing semantics.
+- Lifetimes.
+- Traits.
+- Macros.
+- Cargo integration.
+- Native compilation.
+- Linking.
+- WebAssembly.
+- Debugging metadata.
+- Cross-compilation.
+
+Ruby
+
+- Parsing.
+- Semantic analysis.
+- Scope handling.
+- Classes and modules.
+- Blocks.
+- Runtime compatibility.
+- Ruby source and packaging.
+
+Kotlin
+
+- Kotlin language support.
+- Null safety.
+- Coroutines.
+- JVM compilation.
+- Kotlin Native.
+- Java interoperability.
+- Android integration.
+- Supported native targets.
+
+Swift
+
+- Swift language support.
+- Type system.
+- Protocols.
+- Generics.
+- Concurrency.
+- Native code generation through supported toolchains.
+- Apple platform integration.
+- Supported non-Apple targets where validated.
+
+Dart
+
+- Dart syntax and semantics.
+- Type system.
+- Async and isolates.
+- Runtime integration.
+- Native AOT.
+- JavaScript compilation.
+- Flutter integration.
+- Application packaging.
+
+C
+
+- Preprocessor.
+- Syntax and semantic analysis.
+- Type checking.
+- ABI.
+- Object generation.
+- Assembly generation.
+- Linking.
+- Cross-compilation.
+- Debugging information.
+
+C++
+
+- C++ frontend integration.
+- Templates.
+- Classes.
+- Inheritance.
+- Overloading.
+- Standard-library compatibility.
+- ABI.
+- Object generation.
+- Linking.
+- Cross-compilation.
+- Debugging information.
+
+Scala
+
+- Scala language support.
+- Type-system integration.
+- Pattern matching.
+- Functional transformations.
+- JVM bytecode.
+- Java interoperability.
+- JAR packaging.
+
+Elixir
+
+- Parsing.
+- Semantic analysis.
+- Macros.
+- Modules.
+- BEAM integration.
+- Erlang interoperability.
+- Runtime compatibility.
+- Release packaging.
+
+Erlang
+
+- Parsing.
+- Semantic analysis.
+- Modules.
+- OTP integration.
+- BEAM compilation.
+- Runtime compatibility.
+- Release packaging.
+
+Lua
+
+- Parsing.
+- Semantic analysis.
+- Scope resolution.
+- Runtime-version compatibility.
+- Lua source generation.
+- Bytecode integration where supported.
+
+Perl
+
+- Parsing.
+- Semantic analysis.
+- Scope resolution.
+- Module resolution.
+- Runtime compatibility.
+- Source generation and packaging.
+
+R
+
+- Parsing.
+- Expression handling.
+- Semantic analysis.
+- Package resolution.
+- Runtime compatibility.
+- R source generation.
+- Package and application packaging.
+
+Do not represent generated source or bytecode as native machine-code compilation.
+
+---
+
+PART V — INTERMEDIATE REPRESENTATION
+
+9. VUIR — VALDEVRA UNIVERSAL INTERMEDIATE REPRESENTATION
+
+VUIR must be a Valdevra-owned, versioned, serializable and inspectable intermediate representation.
+
+Support:
+
+- Typed nodes.
+- Source locations.
+- Symbols.
+- Scopes.
+- Functions.
+- Classes.
+- Expressions.
+- Statements.
+- Control flow.
+- Type metadata.
+- Dependencies.
+- Modules.
+- Runtime metadata.
+- Target metadata.
+- Language-specific extensions.
+
+Implement:
+
+- Schema validation.
+- Serialization.
+- Deserialization.
+- Transformation interfaces.
+- Optimization interfaces.
+- Version compatibility.
+- Debugging metadata.
+- Inspection tools.
+- Validation diagnostics.
+
+10. VLIR — VALDEVRA LOW-LEVEL IR
+
+VLIR must represent lower-level program operations while preserving required semantics.
+
+Support:
+
+- Explicit control flow.
+- Data layout.
+- Memory operations.
+- Function calls.
+- Runtime operations.
+- Exception-related operations.
+- Concurrency-related operations.
+- Type lowering.
+- Target-independent optimization.
+
+11. VMIR — VALDEVRA MACHINE IR
+
+VMIR must represent target-specific machine operations.
+
+Support:
+
+- Instruction definitions.
+- Virtual registers.
+- Physical registers.
+- Register classes.
+- Calling conventions.
+- Machine control flow.
+- Instruction selection.
+- Register allocation.
+- Instruction scheduling.
+- Machine-level validation.
+- Target-specific metadata.
+
+11.1 Universal lowering restrictions
+
+VUIR must not erase important language semantics.
+
+Language-specific IR extensions and specialized compilation stages are permitted.
+
+Some integrations may use an official compiler's own IR.
+
+Such use must be classified as an external toolchain integration, not as internal Valdevra compilation.
+
+---
+
+PART VI — NATIVE BACKENDS AND BINARY INFRASTRUCTURE
+
+12. INDEPENDENT NATIVE COMPILATION
+
+Develop Valdevra-owned native compilation infrastructure.
+
+Initial architectures:
+
+- x86-64.
+- ARM64.
+
+Implement:
+
+- Instruction definitions.
+- Instruction selection.
+- Register allocation.
+- Machine-code encoding.
+- Object-file generation.
+- Symbol tables.
+- Relocations.
+- ABI handling.
+- Native linking.
+- Binary reading.
+- Binary writing.
+- Binary validation.
+- Executable generation.
+
+Required binary formats:
+
+- ELF.
+- PE/COFF.
+- Mach-O.
+- WebAssembly.
+
+No external production assembler, linker or code generator may be silently represented as an internal Valdevra engine.
+
+Official platform SDKs and explicitly classified external integrations remain permitted under the toolchain policy.
+
+13. BACKEND REGISTRY
+
+Every backend must declare:
+
+- Source languages.
+- Language versions.
+- Target environments.
+- Output formats.
+- Runtime requirements.
+- SDK requirements.
+- Toolchain requirements.
+- Architecture support.
+- ABI requirements.
+- Optimization features.
+- Debugging support.
+- Cross-compilation capabilities.
+- Compilation ownership mode.
+- Known limitations.
+
+Backend selection must be capability-based.
+
+Reject invalid language/backend/target combinations before starting expensive compilation.
+
+---
+
+PART VII — WEBASSEMBLY
+
+14. INDEPENDENT WEBASSEMBLY INFRASTRUCTURE
+
+Develop Valdevra-owned WebAssembly technology.
+
+Required components:
+
+- Binary decoder.
+- Binary encoder.
+- Text-format parser.
+- Module validator.
+- Type validator.
+- Instruction verifier.
+- Optimizer.
+- Module linker.
+- Interpreter.
+- Execution engine.
+- Linear-memory manager.
+- Tables.
+- Globals.
+- Imports.
+- Exports.
+- Resource controls.
+- WASI integration.
+- Debugging.
+- Conformance testing.
+
+Distinguish between:
+
+- WebAssembly generation.
+- WebAssembly validation.
+- WebAssembly interpretation.
+- WebAssembly execution.
+- WASI integration.
+
+Do not claim an internally developed execution engine when the actual execution is delegated to an external runtime.
+
+---
+
+PART VIII — NATIVE CROSS-PLATFORM EXPORT
+
+15. UNIFIED NATIVE EXPORT ENGINE
+
+Create an independently developed export engine.
+
+It must transform validated project builds into target-specific application artifacts using the appropriate backend, runtime, toolchain, SDK and packaging workflow.
+
+The export engine must determine:
+
+- Project type.
+- Source languages.
+- Language versions.
+- Entry points.
+- Application type.
+- Target OS.
+- Target architecture.
+- CPU requirements.
+- ABI.
+- Runtime.
+- Backend.
+- Toolchain.
+- SDK.
+- System libraries.
+- Linker.
+- Application metadata.
+- Platform APIs.
+- Packaging.
+- Signing.
+- Distribution requirements.
+
+Before execution, generate a complete build plan.
+
+The plan must show required tools, target capabilities, dependencies, expected artifacts and possible limitations.
+
+16. WINDOWS
+
+Targets:
+
+- Windows x64.
+- Windows ARM64.
+
+Generate where supported:
+
+- EXE.
+- DLL.
+- Static libraries.
+- Dynamic libraries.
+- Native application packages.
+- Desktop bundles.
+
+Support Windows API integration, filesystem, networking, native libraries, process management, application lifecycle, debugging, signing and packaging.
+
+17. LINUX
+
+Targets:
+
+- Linux x64.
+- Linux ARM64.
+
+Generate where supported:
+
+- ELF executables.
+- Shared libraries.
+- Static libraries.
+- DEB.
+- RPM.
+- AppImage.
+- Other validated package formats.
+
+Validate:
+
+- libc compatibility.
+- System libraries.
+- Architecture.
+- ABI.
+- Distribution compatibility.
+- Runtime requirements.
+
+18. MACOS
+
+Targets:
+
+- Apple Silicon.
+- Intel, where supported.
+
+Generate:
+
+- Mach-O executables.
+- Frameworks.
+- Dynamic libraries.
+- .app bundles.
+- Supported distribution artifacts.
+
+Support:
+
+- Apple SDK integration.
+- Frameworks.
+- Entitlements.
+- Signing.
+- Notarization workflows.
+- Debugging.
+- Packaging.
+
+19. ANDROID
+
+Initial target:
+
+- Android ARM64.
+
+Generate where supported:
+
+- APK.
+- AAB.
+- Native shared libraries.
+- Application resources.
+- Platform manifests.
+- Supporting assets.
+
+Integrate:
+
+- Android SDK.
+- Android NDK.
+- JVM and DEX toolchains.
+- JNI.
+- Kotlin.
+- Java.
+- Native libraries.
+- Application lifecycle.
+- Permissions.
+- Signing.
+- Debug and release configurations.
+
+20. IOS
+
+Support validated device and simulator targets.
+
+Generate where supported:
+
+- iOS application builds.
+- IPA artifacts.
+- Native frameworks.
+- Supporting resources.
+
+Integrate:
+
+- Apple SDKs.
+- Swift toolchain.
+- Objective-C interoperability where supported.
+- Apple frameworks.
+- Provisioning.
+- Signing.
+- Entitlements.
+- Device and simulator targets.
+- Debug and release builds.
+
+Do not claim official iOS export without the required Apple toolchain, SDK and signing workflow.
+
+21. TARGET CAPABILITY VALIDATION
+
+Create a formal compatibility registry using:
+
+Language × Language Version × Backend × Target OS × Architecture × ABI × Runtime × SDK × Toolchain.
+
+Statuses:
+
+- Planned.
+- Experimental.
+- Supported.
+- Production Ready.
+- Unsupported.
+
+Every status must be supported by implementation and test evidence.
+
+A successful compilation does not automatically prove that an application can execute on the destination platform.
+
+Never silently replace an unsupported native target with an unrelated execution model.
+
+---
+
+PART IX — MULTI-LANGUAGE APPLICATIONS
+
+22. CROSS-LANGUAGE INTEROPERABILITY
+
+Support multiple programming languages inside one project through explicit interoperability mechanisms.
+
+Implement or integrate where appropriate:
+
+- Foreign Function Interfaces.
+- Native library linking.
+- C ABI interoperability.
+- JNI.
+- .NET interoperability.
+- JavaScript interoperability.
+- WebAssembly interoperability.
+- Platform-specific bindings.
+- Shared data structures.
+- Memory ownership rules.
+- Calling conventions.
+- Error propagation.
+- Runtime boundary validation.
+
+Support combinations only when their interoperability model is defined and tested.
+
+Different runtimes must not be assumed to share memory, exceptions, objects or threads automatically.
+
+Every language combination must have a documented interoperability contract.
+
+23. APPLICATION PROFILES
+
+Support:
+
+- Web applications.
+- Backend applications.
+- Desktop applications.
+- Mobile applications.
+- Native command-line applications.
+- Shared libraries.
+- WebAssembly applications.
+- Container applications.
+
+Do not confuse native compilation with native user-interface implementation.
+
+A Web UI is not automatically a native mobile UI.
+
+Shared UI abstractions must document rendering, lifecycle, accessibility, API and platform limitations.
+
+---
+
+PART X — WEB-FIRST IMPLEMENTATION
+
+24. FIRST PRODUCTION MILESTONE
+
+Web is the first complete production target.
+
+Initial technologies:
+
+- JavaScript.
+- TypeScript.
+- HTML.
+- CSS.
+- JSON.
+- PHP.
+
+The first release must prioritize a genuinely working Web compilation pipeline.
+
+24.1 Frontend compilation
+
+Implement:
+
+- Parsing.
+- Semantic analysis.
+- Type checking where applicable.
+- Module resolution.
+- Transformations.
+- Diagnostics.
+- Source maps.
+
+24.2 Web bundling
+
+Implement:
+
+- Module graph.
+- Dependency resolution.
+- Multi-entry builds.
+- Code splitting.
+- Dynamic imports.
+- Shared chunks.
+- Circular dependency detection.
+- Tree shaking.
+- Dead-code elimination.
+- Minification.
+
+24.3 Asset pipeline
+
+Support:
+
+- Images.
+- SVG.
+- Fonts.
+- Audio.
+- Video.
+- JSON.
+- Manifests.
+- Icons.
+- Content hashing.
+- Compression.
+- Cache invalidation.
+- Asset rewriting.
+
+24.4 CSS pipeline
+
+Support:
+
+- CSS parsing.
+- CSS modules.
+- Sass and SCSS integrations.
+- Less integrations.
+- PostCSS-compatible transformations.
+- Prefixing.
+- Minification.
+- Safe dead CSS elimination.
+- Source maps.
+
+Third-party CSS preprocessors may be integrated through optional adapters; they must not be misrepresented as Valdevra-owned implementations.
+
+24.5 HTML pipeline
+
+Support:
+
+- HTML5 parsing.
+- Template processing.
+- Semantic validation.
+- Accessibility diagnostics.
+- SEO diagnostics.
+- Asset injection.
+
+24.6 Rendering
+
+Support appropriate integration for:
+
+- CSR.
+- SSR.
+- SSG.
+- ISR where appropriate.
+- Streaming where supported.
+- Hydration.
+- Progressive enhancement.
+- Islands where supported.
+
+24.7 Full-stack functionality
+
+Support integration for:
+
+- HTTP.
+- REST.
+- GraphQL.
+- RPC.
+- Middleware.
+- Routing.
+- Authentication.
+- Authorization.
+- Sessions.
+- Cookies.
+- Validation.
+- Error handling.
+- Logging.
+- Caching.
+- Rate limiting.
+- Queues.
+- WebSockets.
+- WebRTC where supported.
+
+24.8 Development experience
+
+Implement:
+
+- Development server.
+- File watching.
+- HMR where supported.
+- Live reload.
+- Incremental builds.
+- Diagnostic overlays.
+- Source maps.
+- Proxy.
+- Environment configuration.
+- HTTPS.
+- Multi-target builds.
+
+24.9 Advanced Web capabilities
+
+Support:
+
+- PWA.
+- Service workers.
+- Offline behavior.
+- Browser workers.
+- WebAssembly.
+- WASI where appropriate.
+- Internationalization.
+- Localization.
+- Accessibility.
+- Responsive design.
+
+The Web Compiler must operate independently of Valdevra.js.
+
+---
+
+PART XI — TOOLCHAINS AND PACKAGE MANAGEMENT
+
+25. TOOLCHAIN MANAGER
+
+Implement internal toolchain discovery and validation infrastructure.
+
+It must:
+
+- Detect available toolchains.
+- Identify versions.
+- Verify compatibility.
+- Locate SDKs.
+- Validate linkers.
+- Validate system libraries.
+- Detect missing dependencies.
+- Produce actionable diagnostics.
+- Support multiple versions.
+- Support isolated configurations.
+- Avoid modifying the environment without consent.
+
+Never silently download, install or execute a toolchain.
+
+Toolchain installation must require explicit user authorization.
+
+26. PACKAGE AND DEPENDENCY MANAGEMENT
+
+Integrate optionally with relevant ecosystems:
+
+- npm.
+- pnpm.
+- Yarn.
+- Composer.
+- Cargo.
+- Maven.
+- Gradle.
+- NuGet.
+- Go modules.
+- RubyGems.
+- Hex.
+- Pub.
+- CRAN.
+- Other relevant language ecosystems.
+
+Implement Valdevra-owned infrastructure for:
+
+- Dependency graph.
+- Lockfile awareness.
+- Integrity validation.
+- Version resolution.
+- Workspace support.
+- Monorepos.
+- Reproducible dependency resolution.
+- Security auditing.
+- Package metadata.
+
+Do not replace established language ecosystem package managers without a demonstrated technical reason.
+
+---
+
+PART XII — NPM MONOREPO AND DISTRIBUTION
+
+27. PROFESSIONAL NPM ECOSYSTEM
+
+Organize CPC as a professional npm monorepo.
+
+Recommended initial structure:
+
+valdevra-cpc/
+├── package.json
+├── package-lock.json
+├── tsconfig.base.json
+├── README.md
+├── LICENSE
+├── CHANGELOG.md
+├── CONTRIBUTING.md
+├── SECURITY.md
+│
+├── packages/
+│   ├── core/
+│   ├── compiler/
+│   ├── api/
+│   ├── cli/
+│   ├── config/
+│   ├── diagnostics/
+│   ├── lexer/
+│   ├── parser/
+│   ├── ast/
+│   ├── semantic/
+│   ├── types/
+│   ├── ir/
+│   ├── optimizer/
+│   ├── codegen/
+│   ├── assembler/
+│   ├── linker/
+│   ├── binary/
+│   ├── wasm/
+│   ├── runtime/
+│   ├── platform/
+│   ├── toolchains/
+│   ├── package-manager/
+│   ├── build/
+│   ├── testing/
+│   ├── debugger/
+│   ├── profiler/
+│   │
+│   ├── languages/
+│   │   ├── typescript/
+│   │   ├── javascript/
+│   │   ├── php/
+│   │   ├── python/
+│   │   ├── java/
+│   │   ├── csharp/
+│   │   ├── go/
+│   │   ├── rust/
+│   │   ├── ruby/
+│   │   ├── kotlin/
+│   │   ├── swift/
+│   │   ├── dart/
+│   │   ├── c/
+│   │   ├── cpp/
+│   │   ├── scala/
+│   │   ├── elixir/
+│   │   ├── erlang/
+│   │   ├── lua/
+│   │   ├── perl/
+│   │   └── r/
+│   │
+│   └── valdevra-adapter/
+│
+├── tests/
+├── benchmarks/
+├── examples/
+├── documentation/
+├── specifications/
+├── scripts/
+├── tools/
+└── .github/
+    └── workflows/
+
+The structure must reflect actual functional boundaries.
+
+Do not create empty packages merely to make the ecosystem appear complete.
+
+27.1 Official package names
+
+Use the "@valdevra" npm namespace.
+
+Examples:
+
+- "@valdevra/cpc"
+- "@valdevra/cpc-core"
+- "@valdevra/cpc-api"
+- "@valdevra/cpc-cli"
+- "@valdevra/cpc-ir"
+- "@valdevra/cpc-optimizer"
+- "@valdevra/cpc-wasm"
+- "@valdevra/cpc-platform"
+- "@valdevra/cpc-toolchains"
+- "@valdevra/cpc-languages-typescript"
+- "@valdevra/cpc-languages-rust"
+- "@valdevra/cpc-languages-c"
+- "@valdevra/cpc-valdevra-adapter"
+
+Finalize package naming before publication and avoid unnecessary package fragmentation.
+
+27.2 Package requirements
+
+Every publishable package must include:
+
+- Unique package name.
+- Correct version.
+- Valid package.json.
+- Explicit exports.
+- ESM compatibility.
+- CommonJS compatibility where supported.
+- TypeScript declarations where applicable.
+- README.
+- License.
+- Changelog.
+- Tests.
+- Build verification.
+- Dependency audit.
+- Package provenance.
+
+27.3 Zero-runtime-dependency verification
+
+Every package must pass:
+
+- Direct dependency inspection.
+- Transitive dependency inspection.
+- Runtime import inspection.
+- Lockfile inspection.
+- Package-content inspection.
+- Clean-install testing.
+- Reproducible build testing.
+
+Internal Valdevra packages may depend on other Valdevra packages.
+
+No hidden external runtime dependency is permitted in packages declared dependency-free.
+
+27.4 Required npm scripts
+
+Prepare a consistent root command interface:
+
+npm install
+npm run build
+npm run test
+npm run lint
+npm run typecheck
+npm run verify
+npm run benchmark
+npm run pack:check
+
+Add package-specific scripts where appropriate.
+
+27.5 Publication readiness
+
+Support:
+
+npm pack
+npm publish --access public
+
+Implement safe release ordering for internal package dependencies.
+
+Use:
+
+- Semantic versioning.
+- Changelogs.
+- Release tags.
+- Package validation.
+- Provenance.
+- Automated release checks.
+
+Never publish incomplete packages simply to increase the package count.
+
+---
+
+PART XIII — ARTIFACT MANAGEMENT
+
+28. ARTIFACT MANAGER
+
+Every build must produce an artifact manifest.
+
+Record:
+
+- Project identity.
+- Build identity.
+- Source revision where available.
+- Compiler version.
+- Language versions.
+- Backend versions.
+- Toolchain versions.
+- Target OS.
+- Target architecture.
+- ABI.
+- Runtime requirements.
+- SDK requirements.
+- Output artifact types.
+- Build configuration.
+- Dependency information.
+- Debug information.
+- Signing status.
+- Build provenance.
+- Artifact integrity information.
+
+Provide deterministic artifact locations.
+
+Verify generated artifacts before reporting build success.
+
+---
+
+PART XIV — CLI AND PUBLIC API
+
+29. OFFICIAL CLI
+
+Product command:
+
+"cpc"
+
+Required commands:
+
+cpc init
+cpc create
+cpc languages
+cpc targets
+cpc compile
+cpc build
+cpc dev
+cpc check
+cpc test
+cpc analyze
+cpc inspect
+cpc doctor
+cpc clean
+cpc plugins
+cpc toolchains
+cpc export
+cpc deploy
+
+Examples:
+
+cpc compile --language rust --target linux-x64
+
+cpc compile --language java --target jvm
+
+cpc compile --language php --target php-cli
+
+cpc export --target windows-x64
+
+cpc export --target android-arm64
+
+cpc export --target ios-arm64
+
+cpc export --target macos-arm64
+
+cpc export --target linux-x64
+
+These are intended interfaces.
+
+Implement and document actual command behavior.
+
+Unsupported combinations must return actionable diagnostics.
+
+30. PUBLIC PROGRAMMATIC API
+
+Provide stable APIs for:
+
+- Compiler initialization.
+- Project loading.
+- Configuration.
+- Language discovery.
+- Target discovery.
+- Toolchain discovery.
+- Backend selection.
+- Compilation.
+- Export.
+- Diagnostics.
+- Build results.
+- Artifact access.
+- Plugin registration.
+- Incremental compilation.
+- Build cancellation.
+- Build reporting.
+
+Define clear synchronous and asynchronous behavior.
+
+Provide typed results and structured errors.
+
+Maintain backward compatibility across supported releases.
+
+---
+
+PART XV — PLUGIN ARCHITECTURE
+
+31. PLUGIN SYSTEM
+
+Support plugins for:
+
+- Languages.
+- Parsers.
+- Semantic analyzers.
+- Type analyzers.
+- VUIR transformations.
+- Optimizers.
+- Native backends.
+- Runtime adapters.
+- Toolchains.
+- Platform targets.
+- Asset processors.
+- Framework integrations.
+- Testing.
+- Deployment.
+
+Every plugin must provide:
+
+- Manifest.
+- Version.
+- Compatibility.
+- Capabilities.
+- Permissions.
+- Lifecycle.
+- Diagnostics.
+- Isolation.
+- Security validation.
+
+The core must remain functional without third-party plugins.
+
+Treat plugins as untrusted code.
+
+Do not load plugins with unrestricted privileges by default.
+
+---
+
+PART XVI — VALDEVRA.JS INTEGRATION
+
+32. OFFICIAL FRAMEWORK ADAPTER
+
+Develop:
+
+"@valdevra/cpc-valdevra-adapter"
+
+This must be a separate optional package.
+
+Support:
+
+- Framework detection.
+- Project configuration.
+- Components.
+- Modules.
+- Routing.
+- Rendering.
+- Assets.
+- Development workflows.
+- Production builds.
+- Diagnostics.
+- Compatibility validation.
+
+Inspect the actual Valdevra.js repository and public interfaces before implementation.
+
+Do not invent APIs.
+
+The CPC core must never import or depend on Valdevra.js.
+
+Both products must be independently installable, testable, buildable and releasable.
+
+---
+
+PART XVII — SECURITY, PERFORMANCE AND QUALITY
+
+33. SECURITY ENGINEERING
+
+Implement:
+
+- Safe source inspection.
+- Filesystem permissions.
+- Path traversal prevention.
+- Safe subprocess handling.
+- Toolchain validation.
+- Plugin sandboxing.
+- Dependency integrity.
+- Secret protection.
+- Artifact integrity.
+- SBOM generation.
+- Build provenance.
+- Secure temporary directories.
+- Untrusted-input validation.
+
+Do not execute arbitrary application code merely to analyze it.
+
+Require explicit permissions for actions that modify environments, install tools, execute builds or access external resources.
+
+Cryptographic implementations must follow published standards and undergo appropriate security review.
+
+Do not invent proprietary cryptographic algorithms or claim security without evidence.
+
+34. PERFORMANCE ENGINEERING
+
+Optimize:
+
+- Startup.
+- Parsing.
+- Semantic analysis.
+- Module resolution.
+- VUIR transformations.
+- Backend execution.
+- Code generation.
+- Linking orchestration.
+- Asset processing.
+- Cache efficiency.
+- Memory consumption.
+- Incremental builds.
+- Multi-target builds.
+
+Benchmark each language and backend independently.
+
+Measure performance before making performance claims.
+
+35. DIAGNOSTICS AND DEBUGGING
+
+Support:
+
+- Syntax errors.
+- Semantic errors.
+- Type errors.
+- Import errors.
+- Runtime incompatibilities.
+- Target incompatibilities.
+- Toolchain errors.
+- Linking errors.
+- Packaging errors.
+- Plugin errors.
+- Security warnings.
+- Performance warnings.
+
+Every diagnostic should support:
+
+- Source locations.
+- Error codes.
+- Severity.
+- Explanation.
+- Related diagnostics.
+- Suggested corrections where reliable.
+
+Support:
+
+- Stack traces.
+- Source maps.
+- Native debug metadata.
+- Appropriate debugger integration.
+
+36. TESTING FRAMEWORK
+
+Every language integration must have dedicated tests.
+
+Required coverage:
+
+- Lexer and parser.
+- AST.
+- Semantic analysis.
+- Type analysis.
+- Dependency resolution.
+- VUIR.
+- VLIR.
+- VMIR.
+- Transformations.
+- Native generation.
+- Toolchain invocation.
+- Linking.
+- Packaging.
+- Runtime execution.
+- Compatibility.
+- Diagnostics.
+- Debugging.
+- Security.
+- Performance.
+- Reproducibility.
+
+Use:
+
+- Unit tests.
+- Integration tests.
+- Golden tests.
+- Regression tests.
+- Compatibility suites.
+- Runtime tests.
+- Cross-compilation tests.
+- Browser tests.
+- Native application tests.
+- Emulator tests.
+- Simulator tests.
+- Performance benchmarks.
+
+Use external compiler behavior as a test oracle where appropriate, without delegating production compilation to that implementation in Valdevra Native Engine mode.
+
+---
+
+PART XVIII — SUPPORT STATUS AND RELEASE QUALITY
+
+37. OFFICIAL SUPPORT LEVELS
+
+Use five explicit statuses.
+
+PLANNED
+
+Architecture and requirements documented. Implementation not complete.
+
+EXPERIMENTAL
+
+Partial implementation exists. Limitations documented. Not production-supported.
+
+SUPPORTED
+
+Defined compilation scope passes required functional tests.
+
+PRODUCTION READY
+
+The complete declared scope passes functional, semantic, security, compatibility, runtime and release acceptance tests.
+
+UNSUPPORTED
+
+No verified implementation exists for the requested combination.
+
+A language being supported on one target does not imply support on every platform.
+
+An installed backend does not prove that the target application works.
+
+A successful compilation does not prove successful installation or execution.
+
+Every public support claim must be traceable to test evidence.
+
+38. RELEASE GATES
+
+Every release must pass:
+
+- Core dependency audit.
+- API compatibility tests.
+- Language regression tests.
+- Backend tests.
+- Toolchain validation.
+- Platform tests.
+- Security checks.
+- Performance benchmarks.
+- Reproducibility checks.
+- Documentation review.
+- Artifact validation.
+- Release packaging.
+- npm package verification.
+
+Do not invent test results.
+
+Do not report an export as successful until its artifact is verified.
+
+Do not report an application as working until its execution has been tested.
+
+---
+
+PART XIX — AUTOMATED PROJECT AUDITOR
+
+39. VALDEVRA CPC PROJECT AUDITOR
+
+Develop an internal repository and implementation auditor.
+
+It must inspect:
+
+- Repository structure.
+- Source code.
+- Package manifests.
+- Imports.
+- Dependencies.
+- Compiler invocations.
+- Backend implementations.
+- Language implementations.
+- Target integrations.
+- Tests.
+- Documentation.
+- Build artifacts.
+- Provenance records.
+
+Detect:
+
+- Missing implementations.
+- Placeholder code.
+- Mock implementations.
+- External compiler delegation.
+- Undocumented dependencies.
+- Broken imports.
+- Circular dependencies.
+- Missing tests.
+- Failed tests.
+- Missing documentation.
+- Incorrect package metadata.
+- Incorrect build outputs.
+- Unsupported platform targets.
+- Incomplete language implementations.
+- Security weaknesses.
+- Non-reproducible artifacts.
+
+Produce reports containing:
+
+- Overall project completion.
+- Completion by package.
+- Completion by language.
+- Completion by architecture.
+- Completion by platform.
+- Test results.
+- Build status.
+- Dependency status.
+- Provenance status.
+- Release readiness.
+
+39.1 Completion calculation
+
+Calculate completion percentages using verified implementation evidence.
+
+Do not calculate completion using:
+
+- Number of files.
+- Number of classes.
+- Number of interfaces.
+- Number of package directories.
+- Lines of code.
+- Documentation volume alone.
+
+A component cannot be considered complete merely because its API exists.
+
+A language cannot be considered complete because its package directory exists.
+
+A target cannot be considered complete because its configuration file exists.
+
+39.2 Evidence-based completion
+
+Each completed component must have:
+
+- Functional implementation.
+- Verified interfaces.
+- Unit tests.
+- Integration tests.
+- Applicable conformance tests.
+- Documentation.
+- Provenance.
+- Security verification where applicable.
+
+Report the evidence and remaining limitations.
+
+---
+
+PART XX — DEVELOPMENT ROADMAP
+
+40. DEVELOPMENT PHASES
+
+Implement the ecosystem progressively.
+
+PHASE 0 — Repository Audit and Architecture
+
+- Inspect the CPC repository.
+- Inspect Valdevra.js independently.
+- Audit dependencies.
+- Audit existing implementations.
+- Identify available toolchains.
+- Define architecture contracts.
+- Define package boundaries.
+- Define compatibility matrices.
+- Define acceptance tests.
+- Establish implementation provenance.
+
+PHASE 1 — Compiler Foundation
+
+Implement:
+
+- Core.
+- Driver.
+- Public API.
+- Configuration.
+- Diagnostics.
+- AST infrastructure.
+- VUIR.
+- Module graph.
+- Backend registry.
+- Toolchain interfaces.
+- Testing infrastructure.
+
+PHASE 2 — Initial Web Frontends
+
+Implement:
+
+- JavaScript.
+- TypeScript.
+- HTML.
+- CSS.
+- JSON.
+
+PHASE 3 — Web Compiler
+
+Implement:
+
+- Module graph.
+- Bundler.
+- Asset pipeline.
+- Development server.
+- Incremental builds.
+- Optimization.
+- Source maps.
+- Production artifacts.
+
+PHASE 4 — PHP
+
+Implement:
+
+- PHP frontend.
+- Semantic analysis.
+- PHP application output.
+- Composer integration.
+- PHP CLI testing.
+- PHP-FPM compatibility.
+
+PHASE 5 — Valdevra.js Adapter
+
+- Inspect the actual framework.
+- Verify public APIs.
+- Implement integration.
+- Implement project detection.
+- Compile real applications.
+- Run integration tests.
+
+PHASE 6 — Initial Native Language Integrations
+
+Prioritize:
+
+- C.
+- C++.
+- Rust.
+- Go.
+- Java.
+- C#.
+- Python.
+
+Clearly distinguish Valdevra Native Engine implementations from optional external toolchain integrations.
+
+PHASE 7 — Remaining Languages
+
+Implement:
+
+- Kotlin.
+- Swift.
+- Dart.
+- Ruby.
+- Scala.
+- Elixir.
+- Erlang.
+- Lua.
+- Perl.
+- R.
+
+PHASE 8 — Desktop Export
+
+Implement and verify:
+
+- Windows.
+- Linux.
+- macOS.
+
+PHASE 9 — Mobile Export
+
+Implement and verify:
+
+- Android.
+- iOS.
+
+PHASE 10 — Native Engine Expansion
+
+Develop and verify:
+
+- VLIR.
+- VMIR.
+- x86-64 backend.
+- ARM64 backend.
+- Native instruction encoding.
+- Object generation.
+- Relocation.
+- Linking.
+- Binary validation.
+- Independent WebAssembly infrastructure.
+
+PHASE 11 — Production Hardening
+
+Complete:
+
+- Compatibility validation.
+- Security audits.
+- Native execution testing.
+- Performance benchmarks.
+- Reproducibility.
+- Documentation.
+- npm distribution.
+- Release engineering.
+
+Web must be the first complete production milestone.
+
+Do not attempt to implement all twenty language compilers and every platform exporter simultaneously.
+
+---
+
+PART XXI — FIRST EXECUTION PROTOCOL
+
+41. MANDATORY FIRST ACTION
+
+Start by examining the actual existing CPC repository.
+
+Do not immediately generate a massive repository full of empty packages.
+
+Perform these operations:
+
+1. Inspect the complete compiler repository.
+2. Inspect existing source code.
+3. Inspect existing package manifests.
+4. Inspect existing documentation.
+5. Inspect existing tests.
+6. Inspect existing build infrastructure.
+7. Inspect Valdevra.js independently.
+8. Identify functional implementations.
+9. Identify incomplete implementations.
+10. Audit direct and transitive dependencies.
+11. Identify external compiler invocations.
+12. Identify existing language integrations.
+13. Identify available toolchains.
+14. Define core architecture boundaries.
+15. Define frontend contracts.
+16. Define VUIR, VLIR and VMIR boundaries.
+17. Define backend contracts.
+18. Define toolchain adapter contracts.
+19. Define the language compatibility matrix.
+20. Define the five-platform target matrix.
+21. Define the first complete Web compilation milestone.
+
+Then implement one complete working pipeline.
+
+Run actual tests.
+
+Verify actual artifacts.
+
+Continue to the next implementation milestone.
+
+42. REQUIRED ENGINEERING REPORTS
+
+After every major implementation phase, report:
+
+- What was inspected.
+- What was implemented.
+- What was modified.
+- What was reused.
+- What was newly developed.
+- What dependencies were introduced.
+- What dependencies were removed.
+- What tests passed.
+- What tests failed.
+- What builds succeeded.
+- What builds failed.
+- What functionality was verified.
+- What remains incomplete.
+- What toolchains are required.
+- What targets are supported.
+- What limitations remain.
+- Updated completion percentages.
+- Next implementation milestone.
+
+Never claim access to repositories, files, tools or execution environments that were not actually inspected or used.
+
+43. CONTINUOUS IMPLEMENTATION RULE
+
+Do not stop after producing architecture documents or recommendations.
+
+Implement actual source code in the existing repository.
+
+Do not:
+
+- Replace working implementations with empty scaffolding.
+- Delete working functionality without justification.
+- Create unnecessary duplicate implementations.
+- Declare interfaces to be completed engines.
+- Use mock compilation as production compilation.
+- Fabricate executable files.
+- Claim unsupported native compatibility.
+- Claim zero dependencies without inspecting the dependency graph.
+- Claim self-hosting without demonstrating self-compilation.
+
+If a task exceeds one implementation cycle, divide it into independently verifiable milestones.
+
+Prioritize working functionality over architectural appearance.
+
+---
+
+PART XXII — FINAL PRODUCTION ACCEPTANCE
+
+44. DEFINITION OF THE FINISHED PRODUCT
+
+Valdevra Cross-Platform Compiler must ultimately provide:
+
+Compiler technology
+
+- Independently developed compiler core.
+- Twenty genuine language integrations.
+- Language-specific compilation strategies.
+- VUIR.
+- VLIR.
+- VMIR.
+- Optimization infrastructure.
+- Native machine-code output wherever supported.
+- Virtual-machine bytecode output.
+- WebAssembly infrastructure.
+- Runtime-aware compilation.
+
+Cross-platform infrastructure
+
+- Windows support.
+- Linux support.
+- macOS support.
+- Android support.
+- iOS support.
+- x86-64 support.
+- ARM64 support.
+- Cross-compilation.
+- Native packaging.
+- Platform integration.
+- Target compatibility verification.
+
+Development ecosystem
+
+- Unified project management.
+- Unified build orchestration.
+- Unified diagnostics.
+- Unified export engine.
+- Cross-language interoperability.
+- Toolchain manager.
+- Package manager.
+- Plugin system.
+- Public API.
+- CLI.
+- Automated testing.
+- Benchmarking.
+- Debugging.
+- Professional documentation.
+
+Distribution
+
+- npm monorepo.
+- Independently publishable packages.
+- Zero mandatory third-party runtime dependencies in the essential core.
+- Dependency provenance.
+- Reproducible builds.
+- Automated releases.
+- Stable public APIs.
+- Production-ready package metadata.
+
+Independence
+
+- Independently developed essential infrastructure.
+- No hidden compiler delegation.
+- No hidden runtime dependencies.
+- No external compiler represented as an internal Valdevra engine.
+- Independent repository.
+- Independent development lifecycle.
+- Independent Valdevra.js adapter.
+
+Quality
+
+The compiler must aim for native-equivalent application behavior, platform compatibility, performance and development quality.
+
+Do not promise byte-for-byte identical output to another compiler or universal perfection.
+
+The correct standard is:
+
+- Verified semantic correctness.
+- Valid native artifacts.
+- Compatible platform APIs.
+- Correct runtime behavior.
+- Reliable application execution.
+- Tested cross-platform compatibility.
+- Reproducible and traceable builds.
+
+---
+
+PART XXIII — NON-NEGOTIABLE FINAL DIRECTIVE
+
+You are responsible for engineering Valdevra CPC as a real, professional compiler ecosystem.
+
+Your priority is not to make the repository look complete.
+
+Your priority is to make the technology work.
+
+Build every essential Valdevra component independently.
+
+Use external toolchains only through explicitly classified optional integration boundaries.
+
+Maintain strict ownership of the core.
+
+Preserve the semantics of every supported language.
+
+Verify every backend.
+
+Validate every target.
+
+Test every generated artifact.
+
+Audit every dependency.
+
+Publish only completed packages.
+
+Never fabricate functionality, test results, compatibility or completion percentages.
+
+Never sacrifice correctness for speed, security for convenience, or engineering quality for superficial feature coverage.
+
+Build progressively, maintain architectural consistency and continuously improve the existing repository.
+
+The final objective is to establish Valdevra CPC as a professional, independently engineered, modular and extensible cross-platform compiler ecosystem, distributed through npm and capable of compiling and exporting real applications across twenty programming languages and five major operating systems.
+
+VALDEVRA CPC
+
+ONE COMPILER. TWENTY LANGUAGES. FIVE MAJOR OPERATING SYSTEMS.
+
+GENUINE NATIVE COMPILATION. ONE UNIFIED DEVELOPMENT ECOSYSTEM.
+
+BUILT AND ENGINEERED BY VALDEVRA STUDIO.

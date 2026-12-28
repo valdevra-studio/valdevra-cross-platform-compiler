@@ -14,7 +14,7 @@ import { compileSource, deterministicDigest, runCliCommand } from '../src/core/p
 import { COMPILER_VERSION, TOOLCHAIN_SPECS } from '../src/core/registry';
 import { SAMPLE_FILES } from '../src/core/samples';
 import { parseLanguageToVlir } from '../src/core/frontend_parsers';
-import { linkElf64Executable } from '../src/core/linker';
+import { inspectElf64Executable, linkElf64Objects, linkExecutable, type ExecutableFormat } from '../src/core/linker';
 import { emitNativeObject, type NativeArch, type NativeObjectFormat } from '../src/core/native';
 import { lowerVuirToVlir, optimizeVlir } from '../src/core/vlir';
 import { compileVuirToWasm } from '../src/core/wasm';
@@ -224,6 +224,125 @@ const getCliFlag = (name: string): string | undefined => {
 };
 
 const primaryCmd = (filteredArgs[0] ?? 'help').toLowerCase();
+
+if (primaryCmd === 'link-obj') {
+  const cwdRoot = path.resolve(process.cwd());
+  const objPaths: string[] = [];
+  for (let i = 1; i < filteredArgs.length; i++) {
+    const tok = filteredArgs[i];
+    if (tok.startsWith('--obj=')) {
+      const val = tok.slice('--obj='.length);
+      for (const part of val.split(',')) {
+        if (part.trim()) objPaths.push(part.trim());
+      }
+    } else if (tok === '--obj') {
+      const next = filteredArgs[i + 1];
+      if (!next || next.startsWith('--')) {
+        console.error('Option --obj requires a path to an ELF64 .o file.');
+        process.exit(1);
+      }
+      i++;
+      for (const part of next.split(',')) {
+        if (part.trim()) objPaths.push(part.trim());
+      }
+    }
+  }
+  if (objPaths.length === 0) {
+    console.error('Usage: cpc link-obj --obj <a.o> [--obj <b.o>...] [--entry <fn>] [--arch x86-64|arm64] [--write] [--out <f>]');
+    process.exit(1);
+  }
+  const buffers: Uint8Array[] = [];
+  for (const rel of objPaths) {
+    const resolved = path.resolve(cwdRoot, rel);
+    if (!resolved.startsWith(cwdRoot + path.sep)) {
+      console.error(`Refusing to read --obj outside workspace root: "${rel}".`);
+      process.exit(1);
+    }
+    try {
+      assertNoSymlinkAncestors(cwdRoot, resolved, rel);
+      const st = fs.lstatSync(resolved);
+      if (!st.isFile() || st.isSymbolicLink()) {
+        console.error(`Refusing --obj "${rel}": must be a regular non-symlink file.`);
+        process.exit(1);
+      }
+      if (st.size > 16 * 1024 * 1024) {
+        console.error(`Refusing --obj "${rel}": exceeds 16 MB limit.`);
+        process.exit(1);
+      }
+      buffers.push(new Uint8Array(fs.readFileSync(resolved)));
+    } catch (err) {
+      console.error(`Failed to read --obj "${rel}": ${err instanceof Error ? err.message : String(err)}`);
+      process.exit(1);
+    }
+  }
+  const rawArch = getCliFlag('arch')?.toLowerCase();
+  const arch: NativeArch | undefined =
+    rawArch === 'arm64' || rawArch === 'aarch64' ? 'arm64' : rawArch === 'x86-64' || rawArch === 'x64' ? 'x86-64' : undefined;
+  const entryName = getCliFlag('entry') ?? 'main';
+  const linked = linkElf64Objects(buffers, { entryName, arch });
+  const inspected = linked.ok ? inspectElf64Executable(linked.bytes) : null;
+  let writtenFile: string | undefined;
+  let sha256: string | undefined;
+  if (linked.ok && filteredArgs.includes('--write')) {
+    const outArg = getCliFlag('out') ?? 'dist/app';
+    const targetPath = path.resolve(cwdRoot, outArg);
+    if (!targetPath.startsWith(cwdRoot + path.sep)) {
+      console.error(`Refusing to write outside workspace root: "${outArg}".`);
+      process.exit(1);
+    }
+    assertNoSymlinkAncestors(cwdRoot, targetPath, outArg);
+    if (fs.existsSync(targetPath)) {
+      const existingStat = fs.lstatSync(targetPath);
+      if (!existingStat.isFile() || existingStat.isSymbolicLink()) {
+        console.error(`Refusing to overwrite non-regular file or symlink: "${outArg}".`);
+        process.exit(1);
+      }
+    }
+    const buf = Buffer.from(linked.bytes);
+    fs.mkdirSync(path.dirname(targetPath), { recursive: true });
+    fs.writeFileSync(targetPath, buf, { mode: 0o755 });
+    writtenFile = path.relative(cwdRoot, targetPath).replace(/\\/g, '/');
+    sha256 = sha256Hex(buf);
+  }
+  if (wantJson) {
+    console.log(
+      JSON.stringify(
+        {
+          ok: linked.ok,
+          format: 'elf64',
+          arch: linked.arch,
+          entryPoint: linked.entryPoint,
+          entrySymbol: linked.entrySymbol,
+          byteLength: linked.byteLength,
+          inputs: objPaths,
+          linkedSymbols: linked.linkedSymbols,
+          segments: inspected?.programHeaders.length ?? 0,
+          diagnostics: linked.diagnostics,
+          note: linked.note,
+          ...(writtenFile ? { writtenFiles: [writtenFile], sha256, checksumAlgorithm: 'sha256', signingStatus: 'unsigned' } : {}),
+        },
+        null,
+        2
+      )
+    );
+  } else {
+    console.log(`cpc link-obj — ELF64 (${linked.arch}) · ${objPaths.length} object(s)`);
+    if (linked.ok) {
+      console.log(`  Entry:     _start -> ${linked.entrySymbol} @ 0x${linked.entryPoint.toString(16)}`);
+      console.log(`  Bytes:     ${linked.byteLength} (${inspected?.programHeaders.length ?? 0} PT_LOAD segment(s))`);
+      console.log(`  Symbols:   ${linked.linkedSymbols.map((s) => `${s.name} (0x${s.vaddr.toString(16)})`).join(', ')}`);
+      if (writtenFile && sha256) {
+        console.log(`  SHA-256:   ${sha256}`);
+        console.log(`  Written:   ${writtenFile}`);
+      }
+    } else {
+      for (const d of linked.diagnostics) console.error(`  [${d.code}] ${d.message}`);
+    }
+    console.log(`  Note:      ${linked.note}`);
+  }
+  process.exit(linked.ok ? 0 : 1);
+}
+
 const needsProbe = ['doctor', 'toolchains', 'adapters', 'signing', 'audit', 'sbom', 'export', 'deploy'].includes(primaryCmd);
 
 const cwd = path.resolve(process.cwd());
@@ -822,17 +941,25 @@ if (primaryCmd === 'native' && filteredArgs.includes('--write') && result.exitCo
     }
   }
   const srcFile = getCliFlag('file') ?? activeFileName ?? 'src/math.ts';
-  const srcLang = getCliFlag('language')?.toLowerCase() ?? 'typescript';
+  const inferredLang = inferLanguageFromFileName(srcFile);
+  const srcLang = (getCliFlag('language') ?? (inferredLang?.languageId || 'typescript')).toLowerCase();
   const srcText =
     activeSource ?? 'export function add(a: number, b: number): number {\n  return a + b;\n}\nexport const answer = 42;\n';
-  const compiled = compileSource({
-    source: srcText,
-    fileName: srcFile,
-    languageId: srcLang,
-    targetId: archArg === 'arm64' ? 'linux-arm64' : 'linux-x64',
-    optimize: true,
-  });
-  const vlir = optimizeVlir(lowerVuirToVlir(compiled.vuir, srcText)).module;
+  const parsed = parseLanguageToVlir({ languageId: srcLang, fileName: srcFile, source: srcText });
+  const vlir = parsed.ok
+    ? optimizeVlir(parsed.vlir).module
+    : optimizeVlir(
+        lowerVuirToVlir(
+          compileSource({
+            source: srcText,
+            fileName: srcFile,
+            languageId: srcLang,
+            targetId: archArg === 'arm64' ? 'linux-arm64' : 'linux-x64',
+            optimize: true,
+          }).vuir,
+          srcText
+        )
+      ).module;
   const emitted = emitNativeObject(vlir, { arch: archArg, format: fmtArg });
   if (!emitted.ok) {
     console.error(emitted.note);
@@ -871,12 +998,25 @@ if (primaryCmd === 'link' && filteredArgs.includes('--write') && result.exitCode
   const srcText = activeSource ?? 'int main(void) {\n  return 42;\n}\n';
   const rawArch = (getCliFlag('arch') ?? 'x86-64').toLowerCase();
   const arch = rawArch === 'arm64' || rawArch === 'aarch64' ? 'arm64' : 'x86-64';
+  const rawFmt = (getCliFlag('format') ?? 'elf64').toLowerCase();
+  const format: ExecutableFormat =
+    rawFmt === 'pe32+' || rawFmt === 'pe' || rawFmt === 'exe' || rawFmt === 'pe-coff'
+      ? 'pe32+'
+      : rawFmt === 'macho64' || rawFmt === 'mach-o' || rawFmt === 'macho'
+      ? 'macho64'
+      : 'elf64';
   const entryName = getCliFlag('entry') ?? 'main';
   const parsed = parseLanguageToVlir({ languageId: srcLang, fileName: srcFile, source: srcText });
+  const fallbackTarget =
+    format === 'pe32+'
+      ? (arch === 'arm64' ? 'windows-arm64' : 'windows-x64')
+      : format === 'macho64'
+      ? (arch === 'arm64' ? 'macos-arm64' : 'macos-x64')
+      : (arch === 'arm64' ? 'linux-arm64' : 'linux-x64');
   const vlir = parsed.ok
     ? optimizeVlir(parsed.vlir).module
-    : optimizeVlir(lowerVuirToVlir(compileSource({ source: srcText, fileName: srcFile, languageId: srcLang, targetId: arch === 'arm64' ? 'linux-arm64' : 'linux-x64', optimize: true }).vuir, srcText)).module;
-  const linked = linkElf64Executable(vlir, { entryName, arch });
+    : optimizeVlir(lowerVuirToVlir(compileSource({ source: srcText, fileName: srcFile, languageId: srcLang, targetId: fallbackTarget, optimize: true }).vuir, srcText)).module;
+  const linked = linkExecutable(vlir, { format, entryName, arch });
   if (!linked.ok) {
     console.error(linked.note);
     process.exit(1);

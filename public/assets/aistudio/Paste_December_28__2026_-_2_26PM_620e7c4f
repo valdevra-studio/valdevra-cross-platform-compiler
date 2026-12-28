@@ -1,0 +1,1884 @@
+VALDEVRA
+
+CROSS-PLATFORM COMPILER (CPC)
+
+FINAL MASTER ENGINEERING SPECIFICATION
+
+100% Self-Developed Compiler Architecture · Native Multi-Language Compilation · Cross-Platform Export · Unified Development Ecosystem
+
+Organization: Valdevra Studio
+Official Product: Valdevra Cross-Platform Compiler
+Abbreviation: CPC
+CLI: "cpc"
+Primary Architecture: Independent, modular, self-developed, extensible, self-hosting
+First Production Milestone: Web
+Long-Term Objective: A complete, independently engineered compiler ecosystem supporting 20 programming languages and verified deployment across Windows, Linux, macOS, Android, iOS, Web and WebAssembly.
+
+---
+
+1. MISSION AND FUNDAMENTAL OBJECTIVE
+
+Build Valdevra Cross-Platform Compiler, a professional, independent compiler platform engineered and maintained by Valdevra Studio.
+
+CPC must provide one unified development environment capable of analyzing, compiling, optimizing, linking, packaging, testing and exporting software written in multiple programming languages.
+
+The compiler must be designed around these fundamental principles:
+
+1. 100% Valdevra-developed compiler implementation.
+2. Native compilation wherever a supported target backend exists.
+3. Independent language frontends and semantic implementations.
+4. Unified intermediate representations.
+5. Internally developed optimization and code-generation engines.
+6. Internally developed assemblers, linkers and binary-generation infrastructure.
+7. Internally developed runtime infrastructure where required.
+8. Cross-platform compilation and packaging.
+9. Modular architecture with independently testable components.
+10. Secure, deterministic and reproducible builds.
+11. High performance without unnecessary architectural complexity.
+12. Honest, evidence-based compatibility and production-readiness claims.
+13. Long-term self-hosting capability.
+
+CPC must not be a wrapper around existing compilers. It must not simply coordinate third-party compiler engines behind a unified interface.
+
+It must be a genuine compiler ecosystem whose essential implementation is authored, maintained, tested and controlled by Valdevra Studio.
+
+Official product objective
+
+ONE COMPILER. TWENTY LANGUAGES. NATIVE COMPILATION. FIVE MAJOR OPERATING SYSTEMS. ONE UNIFIED DEVELOPMENT ECOSYSTEM.
+
+This is the long-term product objective. Actual support must be established separately for every language, version, backend, architecture, ABI and operating-system combination.
+
+---
+
+2. ABSOLUTE SELF-DEVELOPMENT POLICY
+
+This section is mandatory and takes precedence over any conflicting implementation suggestion elsewhere in this specification.
+
+2.1 Valdevra-owned implementation
+
+All essential internal compiler components must be developed by Valdevra Studio.
+
+CPC must implement and own its:
+
+- Source-language frontends.
+- Lexers and tokenizers.
+- Parsers.
+- Abstract syntax trees.
+- Semantic analyzers.
+- Type systems.
+- Name resolution.
+- Module systems.
+- Intermediate representations.
+- Optimization passes.
+- Code generators.
+- Instruction-selection infrastructure.
+- Register allocators.
+- Assemblers.
+- Object-file writers.
+- Linkers.
+- Relocation systems.
+- Binary readers and writers.
+- Runtime infrastructure.
+- Web compilation infrastructure.
+- WebAssembly infrastructure.
+- Build system.
+- Dependency-resolution infrastructure.
+- Testing and verification systems.
+- Debugging and diagnostic infrastructure.
+- Packaging and export infrastructure.
+- Security and sandboxing infrastructure.
+- Public APIs and CLI.
+
+Every component must have identifiable Valdevra-owned source code, tests, documentation and implementation responsibility.
+
+2.2 Prohibited compiler dependencies
+
+CPC must not use third-party implementations as its compiler engine.
+
+Do not delegate compilation to:
+
+- LLVM or Clang.
+- GCC.
+- MSVC compiler.
+- Roslyn.
+- CPython compiler infrastructure.
+- JVM language compilers.
+- Kotlin compiler.
+- Swift compiler.
+- Rust compiler.
+- Go compiler.
+- Dart compiler.
+- PHP compiler implementations.
+- Ruby compiler implementations.
+- Erlang or Elixir compiler implementations.
+- Lua compiler implementations.
+- Perl compiler implementations.
+- R compiler implementations.
+- Third-party WebAssembly compiler engines.
+- Third-party assemblers or linkers.
+- Third-party source-to-source compiler frameworks.
+- Third-party bundler or transpiler implementations.
+
+Do not embed, vendor, fork, disguise, rename or wrap an existing compiler implementation and present it as a Valdevra-developed engine.
+
+Do not introduce a hidden external compiler fallback.
+
+If an internal compiler backend does not exist or cannot compile a requested target, CPC must report that target as unsupported or blocked.
+
+It must never silently switch to an external compiler.
+
+2.3 Public standards are permitted
+
+Self-development does not mean inventing new binary formats, instruction sets or operating-system interfaces.
+
+CPC may implement publicly documented specifications, including:
+
+- ELF.
+- PE/COFF.
+- Mach-O.
+- WebAssembly.
+- WASI.
+- Processor instruction-set architectures.
+- Calling conventions and ABIs.
+- Executable and library formats.
+- Debug information formats.
+- Network protocols.
+- Operating-system APIs.
+- Platform packaging specifications.
+
+These specifications may be used as technical references.
+
+The implementation itself must remain Valdevra-authored.
+
+2.4 External environment boundary
+
+The following are legitimate external environmental interfaces and must not be confused with compiler implementation dependencies:
+
+- Operating systems.
+- Processor hardware.
+- Device drivers.
+- Documented operating-system APIs.
+- Platform SDK interfaces.
+- Hardware-specific capabilities.
+- Authorized signing credentials.
+- Apple provisioning and notarization services.
+- Platform distribution and trust systems.
+
+CPC must implement its own compilation, binary-generation and packaging logic wherever technically possible.
+
+When a platform requires an external SDK, credential, service or authorization process, document that requirement explicitly.
+
+Do not pretend that CPC can manufacture platform authorization or bypass platform security requirements.
+
+2.5 User-project dependencies
+
+Distinguish between:
+
+CPC implementation dependencies: Components used to build or operate the compiler itself. These must follow the self-development policy.
+
+User-project dependencies: Libraries and packages selected by developers for their own applications. These may be third-party dependencies when the user explicitly chooses them.
+
+CPC must support user-project dependencies without turning those packages into hidden compiler implementation dependencies.
+
+---
+
+3. SUPPORTED PROGRAMMING LANGUAGES
+
+CPC must implement an independent frontend and semantic model for each supported language.
+
+The target ecosystem consists of 20 languages:
+
+#| Language| Required implementation
+1| TypeScript| Independent frontend, type system and compiler
+2| JavaScript| Independent parser, semantic engine and compiler
+3| PHP| Independent frontend, runtime semantics and compiler
+4| Python| Independent frontend, dynamic semantics and compiler
+5| Java| Independent frontend, type system and compiler
+6| C#| Independent frontend, type system and compiler
+7| Go| Independent frontend, type system and compiler
+8| Rust| Independent frontend, ownership and borrow analysis, compiler
+9| Ruby| Independent frontend, dynamic semantics and compiler
+10| Kotlin| Independent frontend, type system and compiler
+11| Swift| Independent frontend, type system and compiler
+12| Dart| Independent frontend, type system and compiler
+13| C| Independent frontend and native compiler
+14| C++| Independent frontend, templates and native compiler
+15| Scala| Independent frontend, type system and compiler
+16| Elixir| Independent frontend, language semantics and compiler
+17| Erlang| Independent frontend, language semantics and compiler
+18| Lua| Independent frontend, language semantics and compiler
+19| Perl| Independent frontend, language semantics and compiler
+20| R| Independent frontend, language semantics and compiler
+
+Additional Web document and data frontends:
+
+- HTML.
+- CSS.
+- JSON.
+- XML where required.
+- Web asset and resource formats.
+
+These are additional technologies and do not increase the count of 20 programming languages.
+
+3.1 Language implementation requirements
+
+For every language, implement the appropriate:
+
+- Lexer.
+- Parser.
+- AST.
+- Language-specific semantic analysis.
+- Name and scope resolution.
+- Type checking where applicable.
+- Type inference where applicable.
+- Module and import resolution.
+- Error recovery.
+- Diagnostics.
+- Language-specific lowering.
+- Optimization.
+- Code generation.
+- Runtime support where required.
+- Debug information.
+- Compatibility and conformance tests.
+
+Do not force all languages into an artificially identical semantic model.
+
+Preserve each language's documented behavior, including:
+
+- Type rules.
+- Evaluation order.
+- Numeric behavior.
+- String behavior.
+- Memory semantics.
+- Exception behavior.
+- Closures.
+- Generics.
+- Pattern matching.
+- Reflection where supported.
+- Concurrency.
+- Asynchronous execution.
+- Module behavior.
+- Standard-library behavior.
+- Language-specific runtime behavior.
+
+Language-specific ASTs and semantic extensions are allowed and expected.
+
+3.2 Language version management
+
+Each language must have explicit version support.
+
+Maintain a version compatibility registry containing:
+
+- Language.
+- Supported version.
+- Syntax features.
+- Semantic features.
+- Standard-library compatibility.
+- Frontend version.
+- Backend availability.
+- Runtime requirements.
+- Known limitations.
+- Test coverage.
+- Production status.
+
+Never claim support for a language version merely because its basic syntax parses.
+
+---
+
+4. CROSS-PLATFORM TARGETS
+
+CPC must be architected for the following platforms.
+
+4.1 Web
+
+- Modern browsers.
+- JavaScript.
+- WebAssembly.
+- WASI-compatible environments where supported.
+- Web applications.
+- Server-side applications.
+- Static websites.
+- Progressive Web Applications.
+
+4.2 Windows
+
+- Windows x64.
+- Windows ARM64.
+- PE/COFF executables.
+- DLL files.
+- Static and dynamic libraries.
+- Native application packages.
+
+4.3 Linux
+
+- Linux x64.
+- Linux ARM64.
+- ELF executables.
+- Shared libraries.
+- Static libraries.
+- DEB packages.
+- RPM packages.
+- AppImage where implemented.
+
+4.4 macOS
+
+- Intel x64.
+- Apple Silicon ARM64.
+- Mach-O executables.
+- Dynamic libraries.
+- Frameworks.
+- Native application bundles.
+- Universal binaries when implemented and verified.
+
+4.5 Android
+
+- Android ARM64.
+- Native shared libraries.
+- JNI integration.
+- APK.
+- AAB.
+- Manifest generation.
+- Application packaging.
+- Signing integration.
+
+4.6 iOS
+
+- ARM64 devices.
+- Supported simulators.
+- Native application artifacts.
+- Frameworks.
+- IPA packaging.
+- Application metadata.
+- Provisioning and signing integration.
+
+CPC must not claim that every language automatically supports every platform.
+
+Every language-platform combination must have an independently verified compatibility status.
+
+---
+
+5. CORE COMPILER ARCHITECTURE
+
+Develop a modular architecture with clear interfaces and independently testable components.
+
+The following component names establish the intended Valdevra architecture. Their internal designs may evolve, but their responsibilities must remain clearly defined.
+
+5.1 VFE — Valdevra Frontend Engine
+
+Responsible for:
+
+- Lexical analysis.
+- Tokenization.
+- Parsing.
+- AST generation.
+- Syntax validation.
+- Error recovery.
+- Source locations.
+- Language-specific frontend integration.
+
+Each language must have an independent frontend implementation.
+
+5.2 VSE — Valdevra Semantic Engine
+
+Responsible for:
+
+- Symbol tables.
+- Scope management.
+- Name resolution.
+- Type checking.
+- Type inference.
+- Generic analysis.
+- Ownership analysis where required.
+- Lifetime analysis where required.
+- Control-flow analysis.
+- Data-flow analysis.
+- Semantic diagnostics.
+- Language-specific semantic rules.
+
+5.3 VUIR — Valdevra Universal Intermediate Representation
+
+VUIR is the unified high-level representation of programs and projects.
+
+It must preserve relevant semantic information from each language.
+
+Responsibilities:
+
+- Unified program representation.
+- Module and dependency graph.
+- Semantic metadata.
+- Type information.
+- Function and class representation.
+- Control-flow structures.
+- Cross-language interoperability metadata.
+- Debug and source mapping metadata.
+
+VUIR must not erase language-specific semantics that cannot be represented safely in a common model.
+
+5.4 VLIR — Valdevra Low-Level Intermediate Representation
+
+VLIR must provide a lower-level representation for:
+
+- Control flow.
+- Memory operations.
+- Data operations.
+- Function calls.
+- Runtime operations.
+- Exception handling.
+- Optimization.
+- Target-independent lowering.
+
+5.5 VMIR — Valdevra Machine Intermediate Representation
+
+VMIR must represent target-oriented operations, including:
+
+- Machine instructions.
+- Virtual registers.
+- Physical register constraints.
+- Calling conventions.
+- Memory addressing.
+- Instruction selection.
+- Machine-level control flow.
+- Target-specific operations.
+
+5.6 VOE — Valdevra Optimization Engine
+
+Implement independent optimization passes.
+
+Required areas:
+
+- Constant folding.
+- Constant propagation.
+- Dead-code elimination.
+- Common-subexpression elimination.
+- Inlining.
+- Loop optimization.
+- Strength reduction.
+- Escape analysis.
+- Register allocation.
+- Instruction scheduling.
+- Memory optimization.
+- Link-time optimization where supported.
+- Size optimization.
+- Target-specific optimization.
+
+Provide selectable optimization profiles:
+
+- "debug"
+- "development"
+- "release"
+- "size"
+- "performance"
+
+Optimization must preserve program semantics.
+
+5.7 VCG — Valdevra Code Generation Engine
+
+Generate target code directly from Valdevra IR.
+
+Support:
+
+- Web output.
+- JavaScript output where appropriate.
+- WebAssembly output.
+- Native machine code.
+- Native object files.
+- Runtime-specific internal formats where required.
+
+No external compiler delegation is permitted.
+
+5.8 VAE — Valdevra Assembly Engine
+
+Implement:
+
+- Instruction encoding.
+- Assembly representation.
+- Object-file generation.
+- Symbol tables.
+- Relocations.
+- Section management.
+- Architecture-specific instruction handling.
+
+5.9 VLE — Valdevra Linking Engine
+
+Implement:
+
+- Static linking.
+- Dynamic linking.
+- Symbol resolution.
+- Relocation processing.
+- Library resolution.
+- Section layout.
+- Dependency resolution.
+- Executable construction.
+- Linker diagnostics.
+
+5.10 VABI — Valdevra ABI Engine
+
+Implement and validate:
+
+- Calling conventions.
+- Stack frames.
+- Register conventions.
+- Parameter passing.
+- Return values.
+- Data layout.
+- Symbol naming and mangling.
+- Exception interoperability where supported.
+- Foreign-function interfaces.
+
+5.11 VBE — Valdevra Binary Engine
+
+Responsible for reading, validating, writing and inspecting supported binary formats.
+
+Required formats:
+
+- ELF.
+- PE/COFF.
+- Mach-O.
+- WebAssembly binary.
+- Valdevra internal object representations.
+
+Implement format validation and corruption detection.
+
+5.12 VPE — Valdevra Platform Engine
+
+Responsible for:
+
+- Target configuration.
+- Platform capabilities.
+- Architecture detection.
+- ABI configuration.
+- OS-specific code generation requirements.
+- Platform API integration.
+- Packaging metadata.
+- Deployment compatibility.
+
+5.13 VRE — Valdevra Runtime Engine
+
+Develop the runtime infrastructure required by supported languages.
+
+Depending on language semantics, this may include:
+
+- Memory management.
+- Garbage collection.
+- Reference counting.
+- Runtime type information.
+- Exception handling.
+- Strings and collections.
+- Object models.
+- Dynamic dispatch.
+- Reflection where supported.
+- Threading.
+- Synchronization.
+- Async execution.
+- Scheduling.
+- I/O.
+- Networking.
+- Serialization.
+- FFI.
+- Diagnostics.
+- Profiling and tracing.
+
+Do not assume all languages can use one identical runtime.
+
+Implement language-specific runtime layers over shared infrastructure where appropriate.
+
+Where independence from an external language runtime is required, implement the necessary runtime semantics internally.
+
+5.14 VWE — Valdevra WebAssembly Engine
+
+Implement:
+
+- WebAssembly binary reading.
+- WebAssembly text parsing.
+- Validation.
+- Internal representation.
+- Binary encoding.
+- Optimization.
+- Linking.
+- Module imports and exports.
+- Linear memory.
+- Tables.
+- Function calls.
+- Traps.
+- Runtime execution.
+- WASI integration.
+- Resource limits.
+- Debug information.
+- Conformance testing.
+
+Do not use a third-party WebAssembly compiler or runtime implementation as the CPC engine.
+
+5.15 VSECU — Valdevra Security Engine
+
+Responsible for compiler security, artifact integrity and safe execution boundaries.
+
+5.16 VVE — Valdevra Verification Engine
+
+Responsible for:
+
+- Compiler correctness testing.
+- Language conformance.
+- Backend validation.
+- Artifact validation.
+- Cross-platform testing.
+- Reproducible-build checks.
+- Regression detection.
+- Compatibility reporting.
+
+5.17 VBDE — Valdevra Build and Distribution Engine
+
+Responsible for:
+
+- Project builds.
+- Build graphs.
+- Incremental compilation.
+- Caching.
+- Build configuration.
+- Packaging.
+- Artifact manifests.
+- Distribution.
+- Installation.
+- Release verification.
+
+---
+
+6. NATIVE COMPILATION ENGINE
+
+CPC must implement genuine native compilation for supported targets.
+
+Native compilation means generating valid target-native machine code and required executable structures through Valdevra-owned implementations.
+
+It must not simply translate every language into JavaScript or depend on an external virtual machine and then label the result native.
+
+6.1 Initial processor architectures
+
+Prioritize:
+
+- x86-64.
+- ARM64.
+
+Expand architecture support only after the relevant backend is sufficiently implemented and tested.
+
+6.2 Native backend components
+
+Implement:
+
+- Instruction definitions.
+- Instruction selection.
+- Register allocation.
+- Register constraints.
+- Instruction scheduling.
+- Machine-code encoding.
+- Object generation.
+- Relocation handling.
+- Symbol resolution.
+- ABI compliance.
+- Stack management.
+- Exception and unwind information.
+- Debug information.
+- Target-specific optimizations.
+
+6.3 Native correctness
+
+Validate generated programs through:
+
+- Language conformance suites.
+- ABI tests.
+- Instruction-level tests.
+- Object-file validation.
+- Linker tests.
+- Execution tests on target platforms.
+- Cross-architecture tests.
+- Differential testing against documented language behavior.
+
+Do not use another compiler's output as proof that the Valdevra compiler is correct.
+
+---
+
+7. WEB-FIRST COMPILER
+
+The first production milestone must be Web.
+
+The Web compiler must be a real implementation, not a demonstration, mock compiler or collection of placeholders.
+
+7.1 Web frontends
+
+Implement:
+
+- JavaScript.
+- TypeScript.
+- HTML.
+- CSS.
+- JSON.
+- PHP.
+
+PHP support must include an explicit execution and deployment strategy. If a standalone internal PHP-compatible runtime is not yet implemented, clearly document the supported execution environment and limitations. Do not claim complete runtime independence prematurely.
+
+7.2 Web compilation pipeline
+
+Implement:
+
+- Source parsing.
+- Semantic analysis.
+- Type analysis.
+- Module graph construction.
+- Dependency resolution.
+- Import processing.
+- Bundling.
+- Code generation.
+- Tree shaking.
+- Dead-code elimination.
+- Minification.
+- Source maps.
+- Asset processing.
+- CSS processing.
+- HTML processing.
+- Resource optimization.
+- Output validation.
+
+7.3 Web application capabilities
+
+Provide infrastructure for:
+
+- Client-side applications.
+- Server-side applications.
+- Static-site generation.
+- Server-side rendering.
+- Incremental static regeneration where implemented.
+- Routing.
+- API integration.
+- Authentication integration.
+- Environment configuration.
+- Asset management.
+- Development server.
+- Hot module replacement.
+- Production builds.
+- Progressive Web Applications.
+- WebAssembly integration.
+
+Framework-like capabilities must be implemented as Valdevra-owned functionality if included in CPC.
+
+Do not silently embed third-party bundlers, transpilers or frameworks as the underlying implementation.
+
+7.4 Web production requirements
+
+The Web milestone must provide:
+
+- Working CLI workflows.
+- Complete build pipeline.
+- Development server.
+- Production build.
+- Source maps.
+- Diagnostics.
+- Error reporting.
+- Dependency handling.
+- Security checks.
+- Performance measurement.
+- Automated tests.
+- Reproducible builds.
+- Documentation.
+
+---
+
+8. MULTI-LANGUAGE INTEROPERABILITY
+
+CPC must provide controlled interoperability between supported languages.
+
+Implement a unified interoperability architecture based on:
+
+- VABI.
+- Foreign-function interfaces.
+- Stable data layouts.
+- Explicit type conversions.
+- Memory ownership rules.
+- Exception boundaries.
+- Calling conventions.
+- Symbol resolution.
+- Runtime compatibility.
+
+Where required, support integration mechanisms such as:
+
+- Native ABI interoperability.
+- JNI-compatible integration.
+- C-compatible interfaces.
+- WebAssembly imports and exports.
+- Platform-native interfaces.
+
+Do not promise unrestricted direct interoperability between every language.
+
+Each interoperability combination must have an explicit compatibility contract and tests.
+
+---
+
+9. PLATFORM EXPORT AND PACKAGING ENGINE
+
+Implement a Valdevra-owned export and packaging system.
+
+9.1 Windows
+
+Generate and validate:
+
+- EXE.
+- DLL.
+- Static libraries.
+- Dynamic libraries.
+- Supported application packages.
+
+9.2 Linux
+
+Generate and validate:
+
+- ELF executables.
+- Shared libraries.
+- Static libraries.
+- DEB.
+- RPM.
+- AppImage where supported.
+
+9.3 macOS
+
+Generate and validate:
+
+- Mach-O.
+- Dynamic libraries.
+- Frameworks.
+- ".app" bundles.
+- Universal binaries where supported.
+
+9.4 Android
+
+Generate and validate:
+
+- Native libraries.
+- APK.
+- AAB.
+- Application manifests.
+- Resource structures.
+- JNI integration.
+- Signing integration.
+
+9.5 iOS
+
+Generate and validate:
+
+- Supported native executable artifacts.
+- Frameworks.
+- Application bundles.
+- IPA packages.
+- Signing and provisioning integration.
+
+All packaging must respect official platform security, signing and distribution requirements.
+
+9.6 Cross-platform export rules
+
+For every export:
+
+- Validate architecture.
+- Validate ABI.
+- Validate binary format.
+- Validate dependencies.
+- Validate runtime requirements.
+- Validate platform metadata.
+- Validate package structure.
+- Verify artifact integrity.
+- Report unsupported capabilities.
+
+A successful compilation does not automatically mean an application is deployable or compatible with every target.
+
+---
+
+10. RUNTIME AND STANDARD LIBRARY STRATEGY
+
+Implement the runtime functionality required for each supported language.
+
+Do not assume a single universal runtime can preserve all language semantics.
+
+Provide shared runtime infrastructure where technically appropriate, but preserve language-specific requirements.
+
+Runtime development must include:
+
+- Memory allocation.
+- Memory ownership.
+- Garbage collection where required.
+- Reference counting where required.
+- Runtime object models.
+- Exceptions.
+- Strings.
+- Collections.
+- Numeric operations.
+- Reflection where supported.
+- Threading.
+- Synchronization.
+- Async execution.
+- I/O.
+- Networking.
+- Serialization.
+- FFI.
+- Runtime diagnostics.
+
+Maintain a runtime compatibility matrix for every language and target.
+
+If a generated application requires a platform runtime that CPC does not implement, identify that runtime as an external application prerequisite.
+
+Do not describe such a configuration as fully self-contained.
+
+---
+
+11. PROJECT SYSTEM AND BUILD ENGINE
+
+Develop a native CPC project system.
+
+Use a documented project manifest, initially:
+
+"cpc.toml"
+
+Support:
+
+- Project metadata.
+- Language configuration.
+- Source directories.
+- Module definitions.
+- Dependencies.
+- Target platforms.
+- Target architectures.
+- Build profiles.
+- Compiler options.
+- Runtime configuration.
+- Asset configuration.
+- Environment configuration.
+- Packaging configuration.
+- Signing configuration references.
+
+11.1 Build engine
+
+Implement:
+
+- Build graph.
+- Dependency graph.
+- Incremental compilation.
+- Parallel compilation.
+- Build caching.
+- Cache invalidation.
+- Artifact tracking.
+- Build profiles.
+- Reproducibility.
+- Build diagnostics.
+- Build manifests.
+
+The build engine must be deterministic where the target environment allows it.
+
+11.2 Dependency management
+
+Implement an independent dependency-management system.
+
+Support:
+
+- Package metadata.
+- Version constraints.
+- Dependency graphs.
+- Lockfiles.
+- Integrity checks.
+- Registry configuration.
+- Offline resolution.
+- Conflict reporting.
+- License metadata.
+- Vulnerability metadata where available.
+
+Support compatibility with existing ecosystem package formats where practical, without relying on third-party package-manager implementations as CPC's internal engine.
+
+---
+
+12. CLI
+
+Provide a professional command-line interface using "cpc".
+
+Required commands:
+
+cpc init
+cpc create
+cpc languages
+cpc targets
+cpc compile
+cpc build
+cpc dev
+cpc check
+cpc test
+cpc analyze
+cpc inspect
+cpc doctor
+cpc clean
+cpc plugins
+cpc toolchains
+cpc export
+cpc deploy
+cpc verify
+cpc benchmark
+cpc info
+cpc version
+
+Example workflows:
+
+cpc init my-project
+cpc languages
+cpc targets
+cpc check
+cpc build --target web
+cpc build --target linux-x64
+cpc build --target windows-x64
+cpc build --target android-arm64
+cpc build --target ios-arm64
+cpc test
+cpc verify
+cpc inspect dist/
+
+Commands must have:
+
+- Consistent argument conventions.
+- Helpful error messages.
+- Exit codes.
+- Structured output where appropriate.
+- JSON output for automation.
+- Documentation.
+- Automated CLI tests.
+
+Do not expose commands that are not implemented.
+
+---
+
+13. PUBLIC API AND DEVELOPER ECOSYSTEM
+
+Provide a stable public API for:
+
+- Compiler initialization.
+- Project loading.
+- Language registration.
+- Target registration.
+- Compilation.
+- Build execution.
+- Diagnostics.
+- Artifact inspection.
+- Plugin registration.
+- Configuration.
+- Verification.
+
+Implement a documented plugin architecture.
+
+Plugins must not be able to bypass the self-development policy by secretly introducing external compiler engines into the CPC core.
+
+Plugin requirements:
+
+- Explicit capabilities.
+- Version compatibility.
+- Permission boundaries.
+- Integrity verification.
+- Isolation.
+- Resource limits.
+- Clear ownership.
+- Auditability.
+- Error containment.
+
+Trusted Valdevra-developed compiler plugins may extend the internal compiler ecosystem.
+
+Third-party user-project libraries are not compiler plugins.
+
+---
+
+14. VALDEVRA.JS INTEGRATION
+
+Valdevra.js may integrate with CPC through a separate adapter.
+
+Proposed package:
+
+"@valdevra/cpc-valdevra-adapter"
+
+The adapter must:
+
+- Integrate with Valdevra.js.
+- Respect the CPC public API.
+- Remain modular.
+- Avoid circular dependencies.
+- Avoid making Valdevra.js mandatory for CPC.
+- Avoid making CPC implementation dependent on Valdevra.js.
+- Have independent tests.
+- Have explicit version compatibility.
+
+Before implementation, inspect the actual Valdevra.js repository and identify its existing architecture, APIs and integration points.
+
+Do not invent repository features or assume an API exists without verification.
+
+The adapter must remain optional.
+
+---
+
+15. SECURITY ARCHITECTURE
+
+Security is a core compiler requirement.
+
+Implement:
+
+- Safe source inspection.
+- Input validation.
+- Path traversal prevention.
+- Filesystem containment.
+- Symlink handling.
+- Safe temporary directories.
+- Process isolation where required.
+- Resource limits.
+- Compilation timeouts.
+- Memory limits.
+- Safe subprocess handling.
+- Plugin isolation.
+- Dependency integrity.
+- Artifact integrity.
+- Secret protection.
+- Secure configuration.
+- Permission boundaries.
+- Untrusted-input handling.
+- Supply-chain verification.
+- Build provenance.
+
+Never execute arbitrary project code merely to analyze or parse it.
+
+Do not treat untrusted source code, project files, manifests or plugins as trusted instructions.
+
+Implement security tests for malicious projects and malformed compiler inputs.
+
+---
+
+16. DEBUGGING, DIAGNOSTICS AND DEVELOPER EXPERIENCE
+
+Provide professional diagnostics.
+
+Every compiler diagnostic should include, where applicable:
+
+- Error code.
+- Severity.
+- File.
+- Line.
+- Column.
+- Source range.
+- Clear explanation.
+- Relevant context.
+- Suggested correction.
+- Related diagnostics.
+
+Implement:
+
+- Syntax diagnostics.
+- Semantic diagnostics.
+- Type diagnostics.
+- Runtime diagnostics.
+- Linker diagnostics.
+- Platform diagnostics.
+- Dependency diagnostics.
+- Security diagnostics.
+
+Provide:
+
+- Source maps.
+- Debug symbols.
+- Stack traces.
+- Debugger integration interfaces.
+- Profiling.
+- Performance tracing.
+- Build inspection.
+- Artifact inspection.
+
+Do not report successful compilation when errors or incomplete required stages remain.
+
+---
+
+17. PERFORMANCE AND RESOURCE EFFICIENCY
+
+CPC must be lightweight, fast and efficient.
+
+Optimize:
+
+- Startup time.
+- Parsing.
+- Semantic analysis.
+- IR transformations.
+- Code generation.
+- Linking.
+- Incremental builds.
+- Cache performance.
+- Memory usage.
+- Parallel compilation.
+- Runtime execution.
+- Output size.
+
+Measure performance using reproducible benchmarks.
+
+Do not optimize at the expense of correctness, security or language semantics.
+
+Use measured results rather than unsupported performance claims.
+
+---
+
+18. INTERNAL DEVELOPMENT TOOLS
+
+Develop the tools necessary to maintain CPC independently.
+
+Required tools include:
+
+- Compiler test runner.
+- Unit-test infrastructure.
+- Integration-test infrastructure.
+- Language conformance runner.
+- Backend test runner.
+- Benchmark runner.
+- Static analysis.
+- Formatter where required.
+- Documentation generator.
+- Artifact inspector.
+- Binary validator.
+- Runtime test harness.
+- Regression manager.
+- Build provenance generator.
+- Release verification tool.
+
+These tools must be independently maintained and documented.
+
+---
+
+19. SOURCE OWNERSHIP AND PROVENANCE
+
+Maintain a source-provenance register.
+
+For every significant component, document:
+
+- Component name.
+- Source location.
+- Author or ownership.
+- Implementation status.
+- Internal dependencies.
+- External environmental interfaces.
+- Third-party exposure.
+- License.
+- Test coverage.
+- Verification evidence.
+
+Do not copy or vendor third-party compiler implementations.
+
+Do not claim original authorship for code that was copied or generated from an external compiler implementation.
+
+Use independently written implementations based on public specifications and documented behavior.
+
+Any generated code must have a documented generation process and provenance.
+
+The project must maintain a clear distinction between:
+
+1. Valdevra-authored compiler implementation.
+2. Public technical specifications.
+3. Operating-system and hardware interfaces.
+4. Optional user-project dependencies.
+5. External platform services and authorization requirements.
+
+---
+
+20. BOOTSTRAP AND SELF-HOSTING
+
+CPC must have a documented bootstrap strategy.
+
+The initial development environment may use a temporary bootstrap mechanism only when technically necessary to build the first version.
+
+However:
+
+- Bootstrap components must be isolated.
+- Their use must be documented.
+- They must not become hidden production compiler dependencies.
+- They must not be represented as Valdevra-developed components.
+- They must have a replacement or independence plan.
+
+The long-term objective is self-hosting.
+
+Self-hosting means CPC can compile the source code required to build its own compiler, using its own supported language frontend and backend implementations.
+
+Verify self-hosting through reproducible build procedures.
+
+Do not declare self-hosting complete until the process has been independently tested and documented.
+
+---
+
+21. COMPATIBILITY AND CAPABILITY MATRIX
+
+Maintain a machine-readable and human-readable compatibility matrix.
+
+Each combination must be tracked independently.
+
+Required dimensions:
+
+- Language.
+- Language version.
+- Frontend.
+- Semantic support.
+- Backend.
+- Intermediate representation.
+- Runtime.
+- Operating system.
+- Architecture.
+- ABI.
+- SDK or environmental requirements.
+- Binary format.
+- Packaging.
+- Interoperability.
+- Test coverage.
+- Known limitations.
+- Verification date.
+- Release status.
+
+Use these statuses:
+
+Status| Meaning
+Planned| Defined but not implemented
+In Development| Implementation underway
+Experimental| Implemented but not sufficiently verified
+Supported| Verified for documented capabilities
+Production Ready| Meets all applicable production gates
+Blocked| Implementation exists but an identified blocker remains
+Unsupported| Not implemented or not compatible
+
+A parser alone does not establish language support.
+
+A generated file alone does not establish successful compilation.
+
+A successful build alone does not establish production readiness.
+
+A platform target must not be labelled production-ready until its required runtime, binary, packaging and execution behavior have been verified.
+
+---
+
+22. TESTING AND VERIFICATION
+
+Every major component must have automated tests.
+
+22.1 Frontend tests
+
+- Lexer tests.
+- Parser tests.
+- AST tests.
+- Syntax error tests.
+- Semantic tests.
+- Type-system tests.
+- Language-version tests.
+
+22.2 IR tests
+
+- IR construction.
+- IR validation.
+- Lowering.
+- Optimization correctness.
+- Semantic preservation.
+- Serialization where applicable.
+
+22.3 Backend tests
+
+- Instruction selection.
+- Register allocation.
+- Machine-code generation.
+- Object-file generation.
+- Relocation.
+- Linking.
+- ABI behavior.
+- Executable validation.
+
+22.4 Runtime tests
+
+- Memory behavior.
+- Exceptions.
+- Collections.
+- Strings.
+- Concurrency.
+- Async execution.
+- I/O.
+- FFI.
+- Runtime compatibility.
+
+22.5 Platform tests
+
+- Windows.
+- Linux.
+- macOS.
+- Android.
+- iOS.
+- Web.
+- WebAssembly.
+
+22.6 Security tests
+
+- Malformed source.
+- Malformed binary.
+- Path traversal.
+- Symlink attacks.
+- Resource exhaustion.
+- Malicious plugins.
+- Dependency integrity.
+- Secret leakage.
+- Artifact tampering.
+
+22.7 Production tests
+
+- Regression.
+- Performance.
+- Reproducibility.
+- Compatibility.
+- Installation.
+- Packaging.
+- Upgrade.
+- Uninstallation.
+- Documentation accuracy.
+
+Use independent conformance suites and differential testing where licensing permits.
+
+Do not copy another compiler's implementation to obtain test coverage.
+
+---
+
+23. REPOSITORY AND CODEBASE ENGINEERING RULES
+
+Before changing the codebase:
+
+1. Inspect the complete repository structure.
+2. Read the existing documentation.
+3. Inspect the source code.
+4. Identify implemented components.
+5. Identify partial implementations.
+6. Identify missing components.
+7. Inspect dependencies.
+8. Inspect tests.
+9. Inspect build configuration.
+10. Identify architectural inconsistencies.
+11. Identify security issues.
+12. Identify conflicts with this specification.
+
+Do not assume that a component is implemented because a file, class, interface or folder exists.
+
+Determine whether it performs its advertised function.
+
+Do not replace working implementations unnecessarily.
+
+Do not generate large collections of empty files, fake modules, placeholder classes or interfaces merely to create the appearance of progress.
+
+Do not introduce unnecessary abstraction layers.
+
+Do not rewrite the entire repository without a verified technical reason.
+
+Prefer small, coherent, testable implementation steps.
+
+Every completed task must include:
+
+- What was implemented.
+- Files changed.
+- Architectural decisions.
+- Tests executed.
+- Test results.
+- Known limitations.
+- Remaining work.
+- Updated capability status.
+
+If repository access is unavailable, state that explicitly and request the required repository files or access. Never fabricate an audit.
+
+---
+
+24. DEVELOPMENT ROADMAP
+
+Develop CPC incrementally using complete, testable vertical slices.
+
+Phase 0 — Repository audit and architecture validation
+
+- Inspect the repository.
+- Audit dependencies.
+- Audit source provenance.
+- Establish baseline tests.
+- Identify missing components.
+- Define architectural interfaces.
+- Establish the capability matrix.
+- Establish the self-development compliance policy.
+
+Exit condition: A verified implementation map and an actionable development plan.
+
+Phase 1 — Self-developed compiler foundation
+
+- Core data structures.
+- Source management.
+- Diagnostics.
+- Configuration.
+- Memory and resource management.
+- Internal component registry.
+- Build foundations.
+- Testing foundations.
+
+Exit condition: A functioning, tested compiler foundation.
+
+Phase 2 — Initial Web frontends
+
+- JavaScript.
+- TypeScript.
+- HTML.
+- CSS.
+- JSON.
+- Initial PHP frontend.
+
+Exit condition: Working parsing, semantic analysis and meaningful diagnostics for the documented initial language subsets.
+
+Phase 3 — Intermediate representations
+
+- AST architecture.
+- VUIR.
+- VLIR.
+- VMIR.
+- Lowering.
+- Validation.
+- Serialization where required.
+
+Exit condition: Verified transformations between supported representations.
+
+Phase 4 — Web compilation
+
+- Module graph.
+- Resolver.
+- Bundler.
+- Code generation.
+- Source maps.
+- Tree shaking.
+- Minification.
+- Asset processing.
+- Development server.
+- Production build.
+
+Exit condition: A working and tested Web compiler production milestone.
+
+Phase 5 — WebAssembly engine
+
+- Binary format.
+- Parser.
+- Validator.
+- Encoder.
+- Decoder.
+- Runtime.
+- Linking.
+- WASI integration.
+- Conformance tests.
+
+Exit condition: Independently implemented and verified WebAssembly compilation and execution capabilities.
+
+Phase 6 — Native compilation foundation
+
+- x86-64 backend.
+- ARM64 backend.
+- Instruction selection.
+- Register allocation.
+- Machine-code generation.
+- Object generation.
+- ABI infrastructure.
+
+Exit condition: Verified native compilation for explicitly supported language and platform combinations.
+
+Phase 7 — Internal assembler, linker and binary engine
+
+- ELF.
+- PE/COFF.
+- Mach-O.
+- Relocations.
+- Symbol resolution.
+- Static linking.
+- Dynamic linking.
+- Binary validation.
+
+Exit condition: Validated executable and library generation for supported targets.
+
+Phase 8 — Remaining language frontends
+
+Implement and verify the remaining languages:
+
+- Python.
+- Java.
+- C#.
+- Go.
+- Rust.
+- Ruby.
+- Kotlin.
+- Swift.
+- Dart.
+- C.
+- C++.
+- Scala.
+- Elixir.
+- Erlang.
+- Lua.
+- Perl.
+- R.
+
+Exit condition: Each language has a documented semantic implementation and independently verified capabilities. Do not mark the entire language complete based on parsing alone.
+
+Phase 9 — Runtime and interoperability
+
+- Language-specific runtimes.
+- Shared runtime infrastructure.
+- Memory management.
+- Exceptions.
+- Concurrency.
+- FFI.
+- ABI integration.
+- Cross-language tests.
+
+Exit condition: Verified interoperability combinations and documented runtime requirements.
+
+Phase 10 — Desktop platform export
+
+- Windows.
+- Linux.
+- macOS.
+- Native libraries.
+- Application bundles.
+- Platform-specific packaging.
+- Signing integration.
+
+Exit condition: Verified executable and package generation for explicitly supported desktop combinations.
+
+Phase 11 — Mobile platform export
+
+- Android.
+- iOS.
+- Native libraries.
+- Application packaging.
+- SDK integration.
+- Signing and provisioning integration.
+- Device and simulator verification.
+
+Exit condition: Verified mobile artifacts and documented platform prerequisites.
+
+Phase 12 — Security, performance and self-hosting
+
+- Security hardening.
+- Dependency integrity.
+- Plugin isolation.
+- Reproducible builds.
+- Performance benchmarks.
+- Bootstrap reduction.
+- Self-hosting validation.
+- Release automation.
+
+Exit condition: Verified self-hosting and production-grade security and performance evidence for supported configurations.
+
+Phase 13 — Production verification and release
+
+- Full regression.
+- Compatibility verification.
+- Release packaging.
+- Documentation.
+- Installation testing.
+- Upgrade testing.
+- Platform verification.
+- Final production-readiness audit.
+
+Exit condition: A documented, reproducible release with no unsupported production claims.
+
+---
+
+25. ENGINEERING QUALITY REQUIREMENTS
+
+Every component must follow professional software engineering practices.
+
+Lightweight
+
+- Avoid unnecessary dependencies.
+- Minimize memory consumption.
+- Keep startup fast.
+- Use efficient data structures.
+- Avoid unnecessary abstraction.
+
+Independent
+
+- Valdevra-owned compiler implementation.
+- No hidden compiler-engine delegation.
+- Clear component boundaries.
+- Optional integrations.
+- Self-hosting roadmap.
+
+Compatible
+
+- Respect language semantics.
+- Respect platform ABIs.
+- Respect binary specifications.
+- Maintain documented compatibility.
+- Test real target execution.
+
+Professional
+
+- Consistent architecture.
+- Clear APIs.
+- Complete documentation.
+- Structured diagnostics.
+- Reliable releases.
+
+Performance
+
+- Efficient compilation.
+- Incremental builds.
+- Parallel processing.
+- Optimized code generation.
+- Measured runtime performance.
+
+Secure
+
+- Safe input processing.
+- Filesystem containment.
+- Plugin isolation.
+- Dependency integrity.
+- Artifact verification.
+- Secret protection.
+
+Fast
+
+- Low startup overhead.
+- Efficient frontend processing.
+- Fast incremental compilation.
+- Intelligent caching.
+
+Stable
+
+- Regression protection.
+- Deterministic behavior where possible.
+- Strong compatibility tests.
+- Controlled releases.
+- Clear failure reporting.
+
+---
+
+26. DEFINITION OF DONE
+
+A component is complete only when all applicable conditions are met:
+
+1. Its implementation exists.
+2. It performs its documented function.
+3. Its interfaces are documented.
+4. Its source ownership is known.
+5. Its dependencies comply with the self-development policy.
+6. Its unit tests pass.
+7. Its integration tests pass.
+8. Its failure behavior is tested.
+9. Its security implications are reviewed.
+10. Its performance is measured where relevant.
+11. Its compatibility is documented.
+12. Its limitations are disclosed.
+
+A language is production-ready only when its required syntax, semantics, runtime behavior, compiler backend and target combinations are sufficiently implemented and verified.
+
+A platform is production-ready only when generated artifacts are valid, dependencies are understood, packaging requirements are met and execution has been verified.
+
+The overall CPC product must not be labelled production-ready merely because some components or languages are complete.
+
+---
+
+27. FINAL EXECUTION INSTRUCTIONS
+
+Act as the principal compiler architect, senior compiler engineer, systems engineer, runtime engineer, platform engineer and security engineer responsible for implementing Valdevra Cross-Platform Compiler.
+
+Your responsibility is to build the actual compiler, not just write plans, create interfaces or generate placeholder code.
+
+Follow these rules:
+
+1. Treat this specification as the primary engineering contract.
+2. Inspect the existing repository before implementing changes.
+3. Preserve working code unless a verified technical reason requires modification.
+4. Audit all implementation dependencies.
+5. Enforce the absolute self-development policy.
+6. Never silently delegate compilation to external compiler engines.
+7. Never misrepresent a wrapper as an independent compiler.
+8. Build and test one complete vertical slice at a time.
+9. Implement Web as the first production milestone.
+10. Preserve the semantics of each programming language.
+11. Implement native backends and binary infrastructure internally.
+12. Build the runtime infrastructure required by supported languages.
+13. Maintain the compatibility matrix.
+14. Verify real generated artifacts.
+15. Test actual execution on supported targets.
+16. Maintain source provenance.
+17. Maintain security and performance standards.
+18. Document external platform prerequisites.
+19. Report actual progress with evidence.
+20. Never claim unsupported features are complete.
+
+Required response format for every engineering execution
+
+At the end of each implementation task, provide:
+
+A. Repository assessment
+
+- Existing architecture.
+- Relevant components.
+- Existing implementation quality.
+- Dependencies and risks.
+
+B. Implementation performed
+
+- Features implemented.
+- Files created.
+- Files modified.
+- Components integrated.
+
+C. Verification
+
+- Tests executed.
+- Results.
+- Build results.
+- Artifact validation.
+- Platform execution evidence where available.
+
+D. Compatibility status
+
+- Language.
+- Version.
+- Backend.
+- Target.
+- Architecture.
+- Runtime.
+- Current status.
+
+E. Self-development compliance
+
+- Valdevra-authored components.
+- External environmental interfaces.
+- Third-party implementation exposure.
+- Any policy violations or unresolved concerns.
+
+F. Progress
+
+- Completed components.
+- Partially completed components.
+- Missing components.
+- Blockers.
+- Next implementation milestone.
+
+G. Overall project status
+
+Provide a realistic percentage based on verified implementation evidence, not on file counts, planned features or generated placeholders.
+
+Separate:
+
+- Architecture completion.
+- Implementation completion.
+- Test completion.
+- Language support.
+- Platform support.
+- Production readiness.
+
+---
+
+FINAL PRODUCT VISION
+
+Build Valdevra Cross-Platform Compiler as an independent, professional, self-developed compiler ecosystem.
+
+It must provide a unified way to develop, compile, optimize, link, verify and export software across multiple languages and operating systems.
+
+Its compiler engines, intermediate representations, optimization infrastructure, code generators, assemblers, linkers, runtimes, binary tools, build systems and verification infrastructure must be Valdevra-developed.
+
+Its architecture must remain modular, lightweight, secure, compatible, performant and maintainable.
+
+The first objective is a genuinely functional Web compiler. The long-term objective is verified native and cross-platform compilation across all 20 programming languages and the supported target environments.
+
+Build the real compiler. Verify every component. Preserve every language's semantics. Never substitute external compiler implementations for Valdevra engineering. Never claim more than the evidence proves.
+
+VALDEVRA STUDIO — ONE COMPILER. TWENTY LANGUAGES. ONE UNIFIED DEVELOPMENT ECOSYSTEM.

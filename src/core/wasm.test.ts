@@ -255,3 +255,99 @@ test('inspectWasmBinary rejects truncated and malformed buffers safely without t
   assert.match(truncated.error ?? '', /Truncated section/);
   assert.equal(validateWasmInternal(new Uint8Array([0x00, 0x61])).valid, false);
 });
+
+test('validateWasmInternal enforces operand-stack types, arities, and polymorphic unreachable code', () => {
+  // 1. Operand stack underflow in i32.add
+  const underflow = parseWatSubset(`(module
+    (func (export "bad") (result i32)
+      i32.const 1 i32.add)
+  )`);
+  assert.equal(underflow.ok, false);
+  assert.match(underflow.error ?? '', /stack underflow/);
+
+  // 2. Leftover extra operand on stack at function END
+  const extra = parseWatSubset(`(module
+    (func (export "bad") (result i32)
+      i32.const 1 i32.const 2)
+  )`);
+  assert.equal(extra.ok, false);
+  assert.match(extra.error ?? '', /stack height mismatch/);
+
+  // 3. Value-producing IF missing ELSE branch
+  const missingElse = parseWatSubset(`(module
+    (func (export "bad") (param i32) (result i32)
+      local.get 0 if (result i32) i32.const 1 end)
+  )`);
+  assert.equal(missingElse.ok, false);
+  assert.match(missingElse.error ?? '', /requires an ELSE/);
+
+  // 4. Polymorphic unreachable code after early return is valid
+  const poly = parseWatSubset(`(module
+    (func (export "early") (result i32)
+      i32.const 42
+      return
+      i32.add)
+  )`);
+  assert.equal(poly.ok, true, poly.error);
+  assert.equal(executeWasmInternal(poly.bytes, 'early', []).value, 42);
+});
+
+test('internal WASM engine validates and executes funcref tables, elem segments, and call_indirect', () => {
+  const wat = `(module
+    (table 4 funcref)
+    (elem (i32.const 0) $add $mul $unary)
+    (func $add (export "add") (param i32) (param i32) (result i32)
+      local.get 0 local.get 1 i32.add)
+    (func $mul (export "mul") (param i32) (param i32) (result i32)
+      local.get 0 local.get 1 i32.mul)
+    (func $unary (export "unary") (param i32) (result i32)
+      local.get 0 i32.const 10 i32.add)
+    (func (export "dispatch") (param $idx i32) (param $a i32) (param $b i32) (result i32)
+      local.get $a
+      local.get $b
+      local.get $idx
+      call_indirect (param i32) (param i32) (result i32))
+  )`;
+  const parsed = parseWatSubset(wat);
+  assert.equal(parsed.ok, true, parsed.error);
+
+  const val = validateWasmInternal(parsed.bytes);
+  assert.equal(val.valid, true, val.errors.join(' '));
+  assert.equal(val.tableCount, 1);
+  assert.equal(val.elementCount, 1);
+
+  assert.equal(executeWasmInternal(parsed.bytes, 'dispatch', [0, 19, 23]).value, 42);
+  assert.equal(executeWasmInternal(parsed.bytes, 'dispatch', [1, 6, 7]).value, 42);
+
+  // Signature mismatch trap (slot 2 is (i32)->i32, expected (i32,i32)->i32)
+  const mismatch = executeWasmInternal(parsed.bytes, 'dispatch', [2, 1, 2]);
+  assert.equal(mismatch.ok, false);
+  assert.match(mismatch.error ?? '', /type mismatch/);
+
+  // Uninitialized null slot trap (slot 3)
+  const nullSlot = executeWasmInternal(parsed.bytes, 'dispatch', [3, 1, 2]);
+  assert.equal(nullSlot.ok, false);
+  assert.match(nullSlot.error ?? '', /uninitialized element/);
+
+  // Out-of-bounds table index trap (slot 9)
+  const oob = executeWasmInternal(parsed.bytes, 'dispatch', [9, 1, 2]);
+  assert.equal(oob.ok, false);
+  assert.match(oob.error ?? '', /undefined element/);
+});
+
+test('inspectWasmBinary validates strictly through Valdevra engine without host WebAssembly delegation', () => {
+  const wat = `(module (func (export "id") (param i32) (result i32) local.get 0))`;
+  const parsed = parseWatSubset(wat);
+  assert.equal(parsed.ok, true);
+
+  const origWasm = globalThis.WebAssembly;
+  Object.defineProperty(globalThis, 'WebAssembly', { value: undefined, configurable: true, writable: true });
+  try {
+    const info = inspectWasmBinary(parsed.bytes);
+    assert.equal(info.validHeader, true);
+    assert.equal(info.runtimeValidated, true);
+  } finally {
+    Object.defineProperty(globalThis, 'WebAssembly', { value: origWasm, configurable: true, writable: true });
+  }
+});
+

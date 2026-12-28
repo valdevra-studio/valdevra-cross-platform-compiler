@@ -7,7 +7,7 @@
  *
  * Security & Honesty Rules:
  * - Zero third-party dependencies; runs identically in Node.js and browsers.
- * - Never executes untrusted guest modules (uses read-only WebAssembly.validate).
+ * - Zero host WebAssembly.validate / WebAssembly.instantiate delegation.
  * - Explicitly reports lowered vs. skipped declarations (no silent loss).
  */
 
@@ -58,6 +58,7 @@ export interface WasmCompileResult {
 const WASM_MAGIC = [0x00, 0x61, 0x73, 0x6d];
 const WASM_VERSION = [0x01, 0x00, 0x00, 0x00];
 const VALTYPE_I32 = 0x7f;
+const FUNCREF_TYPE = 0x70;
 const FUNC_TYPE = 0x60;
 const EXPORT_FUNC = 0x00;
 
@@ -100,6 +101,7 @@ const OP_DROP = 0x1a;
 const OP_SELECT = 0x1b;
 const OP_RETURN = 0x0f;
 const OP_CALL = 0x10;
+const OP_CALL_INDIRECT = 0x11;
 const OP_END = 0x0b;
 const BLOCKTYPE_EMPTY = 0x40;
 const WASM_PAGE_BYTES = 65536;
@@ -534,16 +536,8 @@ export function inspectWasmBinary(bytes: Uint8Array): WasmInspection {
     pos = sectionEnd;
   }
 
-  let runtimeValidated: boolean | null = null;
-  if (typeof WebAssembly !== 'undefined' && typeof WebAssembly.validate === 'function') {
-    try {
-      const copy = new Uint8Array(bytes.byteLength);
-      copy.set(bytes);
-      runtimeValidated = WebAssembly.validate(copy);
-    } catch {
-      runtimeValidated = false;
-    }
-  }
+  const internalCheck = validateWasmInternal(bytes);
+  const runtimeValidated = internalCheck.valid;
 
   return {
     validHeader: true,
@@ -747,14 +741,28 @@ interface DecodedImport {
   typeIndex?: number;
 }
 
+interface DecodedTable {
+  elemType: number;
+  min: number;
+  max?: number;
+}
+
+interface DecodedElementSegment {
+  tableIndex: number;
+  offset: number;
+  funcIndices: number[];
+}
+
 interface DecodedWasmModule {
   types: DecodedFuncType[];
   imports: DecodedImport[];
   importedFuncCount: number;
   funcTypeIndices: number[];
+  tables: DecodedTable[];
   memories: Array<{ min: number; max?: number }>;
   globals: DecodedGlobal[];
   exports: WasmExportInfo[];
+  elements: DecodedElementSegment[];
   bodies: DecodedFuncBody[];
   dataSegments: DecodedDataSegment[];
 }
@@ -769,9 +777,11 @@ function decodeWasmModuleInternal(bytes: Uint8Array): { module?: DecodedWasmModu
   const imports: DecodedImport[] = [];
   let importedFuncCount = 0;
   const funcTypeIndices: number[] = [];
+  const tables: DecodedTable[] = [];
   const memories: Array<{ min: number; max?: number }> = [];
   const globals: DecodedGlobal[] = [];
   const exports: WasmExportInfo[] = [];
+  const elements: DecodedElementSegment[] = [];
   const bodies: DecodedFuncBody[] = [];
   const dataSegments: DecodedDataSegment[] = [];
 
@@ -854,6 +864,31 @@ function decodeWasmModuleInternal(bytes: Uint8Array): { module?: DecodedWasmModu
         p = ti.next;
       }
       if (p !== end) return { error: 'Trailing bytes in function section.' };
+    } else if (id === 4) {
+      const count = readUleb128(bytes, pos);
+      if (!count) return { error: 'Malformed table section count.' };
+      let p = count.next;
+      for (let i = 0; i < count.value; i++) {
+        if (p >= end) return { error: 'Truncated table entry.' };
+        const elemType = bytes[p++];
+        if (elemType !== FUNCREF_TYPE) return { error: `Table ${i}: only funcref (0x70) element type supported.` };
+        if (p >= end) return { error: 'Truncated table limits flag.' };
+        const flags = bytes[p++];
+        if (flags !== 0 && flags !== 1) return { error: `Table ${i}: invalid limits flag ${flags}.` };
+        const min = readUleb128(bytes, p);
+        if (!min) return { error: 'Malformed table min size.' };
+        p = min.next;
+        let max: number | undefined;
+        if (flags === 1) {
+          const maxInfo = readUleb128(bytes, p);
+          if (!maxInfo) return { error: 'Malformed table max size.' };
+          max = maxInfo.value;
+          p = maxInfo.next;
+          if (max < min.value) return { error: `Table ${i}: max (${max}) is less than min (${min.value}).` };
+        }
+        tables.push({ elemType, min: min.value, max });
+      }
+      if (p !== end) return { error: 'Trailing bytes in table section.' };
     } else if (id === 5) {
       const count = readUleb128(bytes, pos);
       if (!count) return { error: 'Malformed memory section count.' };
@@ -908,6 +943,32 @@ function decodeWasmModuleInternal(bytes: Uint8Array): { module?: DecodedWasmModu
         exports.push({ name, kind, index: idxInfo.value });
       }
       if (p !== end) return { error: 'Trailing bytes in export section.' };
+    } else if (id === 9) {
+      const count = readUleb128(bytes, pos);
+      if (!count) return { error: 'Malformed element section count.' };
+      let p = count.next;
+      for (let i = 0; i < count.value; i++) {
+        if (p >= end) return { error: `Element segment ${i}: truncated mode.` };
+        const mode = bytes[p++];
+        if (mode !== 0) return { error: `Element segment ${i}: only active table 0 supported.` };
+        if (bytes[p++] !== OP_I32_CONST) return { error: `Element segment ${i}: only i32.const offset supported.` };
+        const off = readSleb128_32(bytes, p);
+        if (!off) return { error: `Element segment ${i}: malformed offset.` };
+        p = off.next;
+        if (bytes[p++] !== OP_END) return { error: `Element segment ${i}: missing END after offset expr.` };
+        const fCount = readUleb128(bytes, p);
+        if (!fCount) return { error: `Element segment ${i}: malformed function count.` };
+        p = fCount.next;
+        const funcIndices: number[] = [];
+        for (let k = 0; k < fCount.value; k++) {
+          const fi = readUleb128(bytes, p);
+          if (!fi) return { error: `Element segment ${i}: malformed function index ${k}.` };
+          funcIndices.push(fi.value);
+          p = fi.next;
+        }
+        elements.push({ tableIndex: 0, offset: off.value, funcIndices });
+      }
+      if (p !== end) return { error: 'Trailing bytes in element section.' };
     } else if (id === 10) {
       const count = readUleb128(bytes, pos);
       if (!count) return { error: 'Malformed code section count.' };
@@ -957,7 +1018,7 @@ function decodeWasmModuleInternal(bytes: Uint8Array): { module?: DecodedWasmModu
     pos = end;
   }
 
-  return { module: { types, imports, importedFuncCount, funcTypeIndices, memories, globals, exports, bodies, dataSegments } };
+  return { module: { types, imports, importedFuncCount, funcTypeIndices, tables, memories, globals, exports, elements, bodies, dataSegments } };
 }
 
 export interface WasmValidationReport {
@@ -966,14 +1027,28 @@ export interface WasmValidationReport {
   errors: string[];
   functionCount: number;
   exportCount: number;
+  tableCount: number;
+  elementCount: number;
   memoryCount: number;
   globalCount: number;
 }
 
+type WasmStackType = 'i32' | 'unknown';
+
+interface ValidatorCtrlFrame {
+  kind: 'block' | 'loop' | 'if' | 'func';
+  startHeight: number;
+  resultTypes: WasmStackType[];
+  labelTypes: WasmStackType[];
+  unreachable: boolean;
+  hasElse: boolean;
+}
+
 /**
  * 100% Valdevra-owned WebAssembly structural & operand-stack type validator.
- * Validates headers, sections, memories, globals, structured control flow
- * (block/loop/if/else/br/br_if), and instruction bounds without host delegation.
+ * Validates headers, sections, tables, elements, memories, globals, structured
+ * control flow (block/loop/if/else/br/br_if), polymorphic unreachable stacks,
+ * call/call_indirect signatures, and instruction bounds without host delegation.
  */
 export function validateWasmInternal(bytes: Uint8Array): WasmValidationReport {
   const decoded = decodeWasmModuleInternal(bytes);
@@ -984,6 +1059,8 @@ export function validateWasmInternal(bytes: Uint8Array): WasmValidationReport {
       errors: [decoded.error ?? 'Unknown decode error.'],
       functionCount: 0,
       exportCount: 0,
+      tableCount: 0,
+      elementCount: 0,
       memoryCount: 0,
       globalCount: 0,
     };
@@ -995,10 +1072,32 @@ export function validateWasmInternal(bytes: Uint8Array): WasmValidationReport {
     errors.push(`Function section count (${mod.funcTypeIndices.length}) does not match code section count (${mod.bodies.length}).`);
   }
 
+  const funcImports = mod.imports.filter((imp) => imp.kind === 'function');
   const totalFunctions = mod.importedFuncCount + mod.funcTypeIndices.length;
   for (const imp of mod.imports) {
     if (imp.kind === 'function' && (imp.typeIndex === undefined || !mod.types[imp.typeIndex])) {
       errors.push(`Import "${imp.module}.${imp.name}" references invalid type index ${imp.typeIndex}.`);
+    }
+  }
+
+  const getFuncSig = (funcIdx: number): DecodedFuncType | undefined => {
+    if (funcIdx < funcImports.length) {
+      const ti = funcImports[funcIdx].typeIndex;
+      return ti !== undefined ? mod.types[ti] : undefined;
+    }
+    const ti = mod.funcTypeIndices[funcIdx - funcImports.length];
+    return ti !== undefined ? mod.types[ti] : undefined;
+  };
+
+  for (let ei = 0; ei < mod.elements.length; ei++) {
+    const elem = mod.elements[ei];
+    if (elem.tableIndex >= mod.tables.length) {
+      errors.push(`Element segment ${ei} references out-of-range table index ${elem.tableIndex}.`);
+    }
+    for (const fi of elem.funcIndices) {
+      if (fi >= totalFunctions) {
+        errors.push(`Element segment ${ei} references out-of-range function index ${fi}.`);
+      }
     }
   }
 
@@ -1008,6 +1107,9 @@ export function validateWasmInternal(bytes: Uint8Array): WasmValidationReport {
     seenExports.add(exp.name);
     if (exp.kind === 'function' && exp.index >= totalFunctions) {
       errors.push(`Export "${exp.name}" references out-of-range function index ${exp.index}.`);
+    }
+    if (exp.kind === 'table' && exp.index >= mod.tables.length) {
+      errors.push(`Export "${exp.name}" references out-of-range table index ${exp.index}.`);
     }
     if (exp.kind === 'memory' && exp.index >= mod.memories.length) {
       errors.push(`Export "${exp.name}" references out-of-range memory index ${exp.index}.`);
@@ -1026,99 +1128,291 @@ export function validateWasmInternal(bytes: Uint8Array): WasmValidationReport {
     }
     const body = mod.bodies[fi];
     const totalLocals = sig.params.length + body.locals.length;
-    const ctrlDepth: Array<'block' | 'loop' | 'if' | 'func'> = ['func'];
+    const fnResultTypes: WasmStackType[] = sig.results.map(() => 'i32');
+    const stack: WasmStackType[] = [];
+    const ctrlStack: ValidatorCtrlFrame[] = [{
+      kind: 'func',
+      startHeight: 0,
+      resultTypes: fnResultTypes,
+      labelTypes: fnResultTypes,
+      unreachable: false,
+      hasElse: false,
+    }];
+
+    const popOne = (expected: WasmStackType | 'any', ctx: string): WasmStackType | null => {
+      const frame = ctrlStack[ctrlStack.length - 1];
+      if (!frame) return null;
+      if (stack.length === frame.startHeight) {
+        if (frame.unreachable) return expected === 'any' ? 'unknown' : expected;
+        errors.push(`Function ${fi}: operand stack underflow at ${ctx}.`);
+        return null;
+      }
+      const actual = stack.pop()!;
+      if (expected !== 'any' && actual !== 'unknown' && actual !== expected) {
+        errors.push(`Function ${fi}: type mismatch at ${ctx} (expected ${expected}, got ${actual}).`);
+        return null;
+      }
+      return actual;
+    };
+
+    const popTypes = (types: WasmStackType[], ctx: string): boolean => {
+      for (let i = types.length - 1; i >= 0; i--) {
+        if (popOne(types[i], ctx) === null) return false;
+      }
+      return true;
+    };
+
+    const pushTypes = (types: WasmStackType[]) => {
+      for (const t of types) stack.push(t);
+    };
+
+    const parseBlockResults = (bt: number): WasmStackType[] | null => {
+      if (bt === BLOCKTYPE_EMPTY) return [];
+      if (bt === VALTYPE_I32) return ['i32'];
+      errors.push(`Function ${fi}: unsupported block type 0x${bt.toString(16)}.`);
+      return null;
+    };
+
     let p = 0;
-    while (p < body.code.length) {
+    let failed = false;
+    while (p < body.code.length && !failed) {
       const op = body.code[p++];
       if (op === OP_BLOCK || op === OP_LOOP || op === OP_IF) {
         if (p >= body.code.length) {
           errors.push(`Function ${fi}: truncated block type.`);
+          failed = true;
           break;
         }
-        p++; // blocktype byte
-        ctrlDepth.push(op === OP_BLOCK ? 'block' : op === OP_LOOP ? 'loop' : 'if');
+        const bt = body.code[p++];
+        const resultTypes = parseBlockResults(bt);
+        if (!resultTypes) { failed = true; break; }
+        if (op === OP_IF) {
+          if (popOne('i32', 'if condition') === null) { failed = true; break; }
+        }
+        ctrlStack.push({
+          kind: op === OP_BLOCK ? 'block' : op === OP_LOOP ? 'loop' : 'if',
+          startHeight: stack.length,
+          resultTypes,
+          labelTypes: op === OP_LOOP ? [] : resultTypes,
+          unreachable: false,
+          hasElse: false,
+        });
       } else if (op === OP_ELSE) {
-        if (ctrlDepth[ctrlDepth.length - 1] !== 'if') {
+        const top = ctrlStack[ctrlStack.length - 1];
+        if (!top || top.kind !== 'if') {
           errors.push(`Function ${fi}: unexpected ELSE outside IF block.`);
+          failed = true;
           break;
         }
+        if (top.hasElse) {
+          errors.push(`Function ${fi}: duplicate ELSE in IF block.`);
+          failed = true;
+          break;
+        }
+        if (!popTypes(top.resultTypes, 'else branch')) { failed = true; break; }
+        if (stack.length !== top.startHeight && !top.unreachable) {
+          errors.push(`Function ${fi}: leftover operand(s) at ELSE branch.`);
+          failed = true;
+          break;
+        }
+        stack.length = top.startHeight;
+        top.unreachable = false;
+        top.hasElse = true;
       } else if (op === OP_END) {
-        if (ctrlDepth.length === 0) {
+        const top = ctrlStack[ctrlStack.length - 1];
+        if (!top) {
           errors.push(`Function ${fi}: unmatched END.`);
+          failed = true;
           break;
         }
-        ctrlDepth.pop();
+        if (top.kind === 'if' && !top.hasElse && top.resultTypes.length > 0) {
+          errors.push(`Function ${fi}: IF block with result type requires an ELSE branch.`);
+          failed = true;
+          break;
+        }
+        if (!popTypes(top.resultTypes, 'end')) { failed = true; break; }
+        if (stack.length !== top.startHeight && !top.unreachable) {
+          errors.push(`Function ${fi}: operand stack height mismatch at END (extra ${stack.length - top.startHeight} value(s)).`);
+          failed = true;
+          break;
+        }
+        ctrlStack.pop();
+        stack.length = top.startHeight;
+        pushTypes(top.resultTypes);
       } else if (op === OP_BR || op === OP_BR_IF) {
         const depth = readUleb128(body.code, p);
-        if (!depth || depth.value >= ctrlDepth.length) {
+        if (!depth || depth.value >= ctrlStack.length) {
           errors.push(`Function ${fi}: branch depth out of range.`);
+          failed = true;
           break;
         }
         p = depth.next;
-      } else if (op === OP_LOCAL_GET || op === OP_LOCAL_SET || op === OP_LOCAL_TEE) {
+        const target = ctrlStack[ctrlStack.length - 1 - depth.value];
+        if (op === OP_BR_IF) {
+          if (popOne('i32', 'br_if condition') === null) { failed = true; break; }
+          if (!popTypes(target.labelTypes, 'br_if')) { failed = true; break; }
+          pushTypes(target.labelTypes);
+        } else {
+          if (!popTypes(target.labelTypes, 'br')) { failed = true; break; }
+          const cur = ctrlStack[ctrlStack.length - 1];
+          stack.length = cur.startHeight;
+          cur.unreachable = true;
+        }
+      } else if (op === OP_RETURN) {
+        if (!popTypes(fnResultTypes, 'return')) { failed = true; break; }
+        const cur = ctrlStack[ctrlStack.length - 1];
+        stack.length = cur.startHeight;
+        cur.unreachable = true;
+      } else if (op === OP_LOCAL_GET) {
         const idx = readUleb128(body.code, p);
         if (!idx || idx.value >= totalLocals) {
           errors.push(`Function ${fi}: invalid local index.`);
+          failed = true;
           break;
         }
         p = idx.next;
+        stack.push('i32');
+      } else if (op === OP_LOCAL_SET) {
+        const idx = readUleb128(body.code, p);
+        if (!idx || idx.value >= totalLocals) {
+          errors.push(`Function ${fi}: invalid local index.`);
+          failed = true;
+          break;
+        }
+        p = idx.next;
+        if (popOne('i32', 'local.set') === null) { failed = true; break; }
+      } else if (op === OP_LOCAL_TEE) {
+        const idx = readUleb128(body.code, p);
+        if (!idx || idx.value >= totalLocals) {
+          errors.push(`Function ${fi}: invalid local index.`);
+          failed = true;
+          break;
+        }
+        p = idx.next;
+        if (popOne('i32', 'local.tee') === null) { failed = true; break; }
+        stack.push('i32');
       } else if (op === OP_GLOBAL_GET || op === OP_GLOBAL_SET) {
         const idx = readUleb128(body.code, p);
         if (!idx || idx.value >= mod.globals.length) {
           errors.push(`Function ${fi}: invalid global index.`);
+          failed = true;
           break;
         }
         if (op === OP_GLOBAL_SET && !mod.globals[idx.value].mutable) {
           errors.push(`Function ${fi}: global.set targets immutable global ${idx.value}.`);
+          failed = true;
           break;
         }
         p = idx.next;
+        if (op === OP_GLOBAL_GET) {
+          stack.push('i32');
+        } else if (popOne('i32', 'global.set') === null) {
+          failed = true;
+          break;
+        }
       } else if (op === OP_I32_LOAD || op === OP_I32_LOAD8_U || op === OP_I32_STORE || op === OP_I32_STORE8) {
         if (mod.memories.length === 0) {
           errors.push(`Function ${fi}: memory instruction used with no declared memory.`);
+          failed = true;
           break;
         }
         const align = readUleb128(body.code, p);
-        if (!align) { errors.push(`Function ${fi}: malformed memarg align.`); break; }
+        if (!align) { errors.push(`Function ${fi}: malformed memarg align.`); failed = true; break; }
         p = align.next;
         const offset = readUleb128(body.code, p);
-        if (!offset) { errors.push(`Function ${fi}: malformed memarg offset.`); break; }
+        if (!offset) { errors.push(`Function ${fi}: malformed memarg offset.`); failed = true; break; }
         p = offset.next;
+        if (op === OP_I32_LOAD || op === OP_I32_LOAD8_U) {
+          if (popOne('i32', 'load address') === null) { failed = true; break; }
+          stack.push('i32');
+        } else {
+          if (popOne('i32', 'store value') === null) { failed = true; break; }
+          if (popOne('i32', 'store address') === null) { failed = true; break; }
+        }
       } else if (op === OP_MEMORY_SIZE || op === OP_MEMORY_GROW) {
         if (mod.memories.length === 0) {
           errors.push(`Function ${fi}: memory op used with no declared memory.`);
+          failed = true;
           break;
         }
         p++; // reserved 0x00 byte
+        if (op === OP_MEMORY_GROW) {
+          if (popOne('i32', 'memory.grow') === null) { failed = true; break; }
+        }
+        stack.push('i32');
       } else if (op === OP_I32_CONST) {
         const imm = readSleb128_32(body.code, p);
         if (!imm) {
           errors.push(`Function ${fi}: malformed i32.const immediate.`);
+          failed = true;
           break;
         }
         p = imm.next;
+        stack.push('i32');
       } else if (op === OP_CALL) {
         const idx = readUleb128(body.code, p);
         if (!idx || idx.value >= totalFunctions) {
           errors.push(`Function ${fi}: invalid call target index.`);
+          failed = true;
           break;
         }
         p = idx.next;
+        const calleeSig = getFuncSig(idx.value);
+        if (!calleeSig) { errors.push(`Function ${fi}: missing signature for call target ${idx.value}.`); failed = true; break; }
+        if (!popTypes(calleeSig.params.map(() => 'i32'), `call ${idx.value}`)) { failed = true; break; }
+        pushTypes(calleeSig.results.map(() => 'i32'));
+      } else if (op === OP_CALL_INDIRECT) {
+        const typeIdx = readUleb128(body.code, p);
+        if (!typeIdx || !mod.types[typeIdx.value]) {
+          errors.push(`Function ${fi}: invalid type index in call_indirect.`);
+          failed = true;
+          break;
+        }
+        p = typeIdx.next;
+        const tableIdx = readUleb128(body.code, p);
+        if (!tableIdx || tableIdx.value >= mod.tables.length) {
+          errors.push(`Function ${fi}: invalid table index in call_indirect (no matching table declared).`);
+          failed = true;
+          break;
+        }
+        p = tableIdx.next;
+        const calleeSig = mod.types[typeIdx.value];
+        if (popOne('i32', 'call_indirect index') === null) { failed = true; break; }
+        if (!popTypes(calleeSig.params.map(() => 'i32'), `call_indirect type ${typeIdx.value}`)) { failed = true; break; }
+        pushTypes(calleeSig.results.map(() => 'i32'));
+      } else if (op === OP_I32_EQZ) {
+        if (popOne('i32', 'i32.eqz') === null) { failed = true; break; }
+        stack.push('i32');
       } else if (
-        op === OP_I32_EQZ || op === OP_I32_ADD || op === OP_I32_SUB || op === OP_I32_MUL ||
+        op === OP_I32_ADD || op === OP_I32_SUB || op === OP_I32_MUL ||
         op === OP_I32_DIV_S || op === OP_I32_REM_S || op === OP_I32_AND || op === OP_I32_OR ||
         op === OP_I32_XOR || op === OP_I32_SHL || op === OP_I32_SHR_S ||
         op === OP_I32_EQ || op === OP_I32_NE || op === OP_I32_LT_S ||
-        op === OP_I32_GT_S || op === OP_I32_LE_S || op === OP_I32_GE_S ||
-        op === OP_DROP || op === OP_SELECT || op === OP_RETURN
+        op === OP_I32_GT_S || op === OP_I32_LE_S || op === OP_I32_GE_S
       ) {
-        // valid opcode with no immediate
+        if (popOne('i32', 'i32 binary rhs') === null) { failed = true; break; }
+        if (popOne('i32', 'i32 binary lhs') === null) { failed = true; break; }
+        stack.push('i32');
+      } else if (op === OP_DROP) {
+        if (popOne('any', 'drop') === null) { failed = true; break; }
+      } else if (op === OP_SELECT) {
+        if (popOne('i32', 'select condition') === null) { failed = true; break; }
+        const t2 = popOne('any', 'select val2');
+        const t1 = popOne('any', 'select val1');
+        if (t1 === null || t2 === null) { failed = true; break; }
+        if (t1 !== 'unknown' && t2 !== 'unknown' && t1 !== t2) {
+          errors.push(`Function ${fi}: select operand type mismatch (${t1} vs ${t2}).`);
+          failed = true;
+          break;
+        }
+        stack.push(t1 === 'unknown' ? t2 : t1);
       } else {
         errors.push(`Function ${fi}: unsupported or invalid opcode 0x${op.toString(16)} in internal validator.`);
+        failed = true;
         break;
       }
     }
-    if (ctrlDepth.length !== 0) {
+    if (!failed && ctrlStack.length !== 0) {
       errors.push(`Function ${fi}: unclosed block/loop/if/function (missing END opcode).`);
     }
   }
@@ -1129,6 +1423,8 @@ export function validateWasmInternal(bytes: Uint8Array): WasmValidationReport {
     errors,
     functionCount: mod.funcTypeIndices.length,
     exportCount: mod.exports.length,
+    tableCount: mod.tables.length,
+    elementCount: mod.elements.length,
     memoryCount: mod.memories.length,
     globalCount: mod.globals.length,
   };
@@ -1257,6 +1553,23 @@ export function executeWasmInternal(
       };
     }
     memory.set(seg.bytes, seg.offset);
+  }
+
+  // Initialize isolated funcref tables & active element segments
+  const tables: Array<Array<number | null>> = mod.tables.map((t) => new Array<number | null>(t.min).fill(null));
+  for (const elem of mod.elements) {
+    const tbl = tables[elem.tableIndex];
+    if (!tbl || elem.offset < 0 || elem.offset + elem.funcIndices.length > tbl.length) {
+      return {
+        ok: false,
+        engine: 'valdevra-internal-wasm-interpreter',
+        steps: 0,
+        error: 'Element segment out of bounds of table.',
+      };
+    }
+    for (let i = 0; i < elem.funcIndices.length; i++) {
+      tbl[elem.offset + i] = elem.funcIndices[i];
+    }
   }
 
   const globals = mod.globals.map((g) => g.initValue | 0);
@@ -1510,6 +1823,35 @@ export function executeWasmInternal(
         if (!res.ok) return res;
         if (calleeSig.results.length > 0) stack.push(res.value ?? 0);
         if (haltedByExit) return { ok: true };
+      } else if (op === OP_CALL_INDIRECT) {
+        const typeIdx = readUleb128(body.code, p)!;
+        const tableIdx = readUleb128(body.code, typeIdx.next)!;
+        p = tableIdx.next;
+        const elemIdx = stack.pop()! >>> 0;
+        const expectedSig = mod.types[typeIdx.value];
+        const tbl = tables[tableIdx.value];
+        if (!tbl || elemIdx >= tbl.length) {
+          return { ok: false, error: 'WebAssembly trap: undefined element (call_indirect index out of bounds).' };
+        }
+        const targetFuncIdx = tbl[elemIdx];
+        if (targetFuncIdx === null || targetFuncIdx === undefined) {
+          return { ok: false, error: 'WebAssembly trap: uninitialized element (call_indirect null slot).' };
+        }
+        const actualSig = getFuncSig(targetFuncIdx);
+        const sigMatches =
+          actualSig.params.length === expectedSig.params.length &&
+          actualSig.results.length === expectedSig.results.length &&
+          actualSig.params.every((t, i) => t === expectedSig.params[i]) &&
+          actualSig.results.every((t, i) => t === expectedSig.results[i]);
+        if (!sigMatches) {
+          return { ok: false, error: 'WebAssembly trap: indirect call type mismatch.' };
+        }
+        const subArgs: number[] = new Array(expectedSig.params.length);
+        for (let k = expectedSig.params.length - 1; k >= 0; k--) subArgs[k] = stack.pop()! | 0;
+        const res = invoke(targetFuncIdx, subArgs, depth + 1);
+        if (!res.ok) return res;
+        if (expectedSig.results.length > 0) stack.push(res.value ?? 0);
+        if (haltedByExit) return { ok: true };
       } else {
         return { ok: false, error: `Unsupported opcode 0x${op.toString(16)}.` };
       }
@@ -1614,9 +1956,22 @@ export function parseWatSubset(wat: string): { ok: boolean; bytes: Uint8Array; e
     imports.push({ module: im[1], name: im[2], sym: im[3], paramCount, resultCount });
   }
 
+  // Optional (table min [max] funcref)
+  const tableMatch = cleaned.match(/\(\s*table\s+(\d+)(?:\s+(\d+))?\s+funcref\s*\)/);
+  const tableSpec = tableMatch ? { min: Number(tableMatch[1]), max: tableMatch[2] ? Number(tableMatch[2]) : undefined } : null;
+
   // Optional (memory min [max])
   const memMatch = cleaned.match(/\(\s*memory\s+(\d+)(?:\s+(\d+))?\s*\)/);
   const memSpec = memMatch ? { min: Number(memMatch[1]), max: memMatch[2] ? Number(memMatch[2]) : undefined } : null;
+
+  // Optional (elem (i32.const offset) $fn1 $fn2 ...)
+  const rawElems: Array<{ offset: number; refs: string[] }> = [];
+  const elemRe = /\(\s*elem\s+\(\s*i32\.const\s+(-?\d+)\s*\)\s+([^)]*)\)/g;
+  let em: RegExpExecArray | null;
+  while ((em = elemRe.exec(cleaned)) !== null) {
+    const refs = em[2].trim().split(/\s+/).filter(Boolean);
+    rawElems.push({ offset: Number(em[1]) | 0, refs });
+  }
 
   // Optional (data (i32.const offset) "...")
   const dataSegments: Array<{ offset: number; bytes: number[] }> = [];
@@ -1636,35 +1991,72 @@ export function parseWatSubset(wat: string): { ok: boolean; bytes: Uint8Array; e
     globals.push({ mutable: gm[2] === 'mut', init: Number(gm[3]) | 0 });
   }
 
-  // Strip top-level import/data clauses so func lookahead stays clean
-  const funcRegion = cleaned.replace(importRe, '').replace(dataRe, '');
-  const funcRe = /\(\s*func\s+\(\s*export\s+"([^"]+)"\s*\)([\s\S]*?)\)(?=\s*(?:\(\s*(?:func|memory|global)|\)\s*$))/g;
-  const funcs: Array<{ name: string; paramCount: number; localCount: number; resultCount: number; body: number[] }> = [];
+  const typeIndexBySig = new Map<string, number>();
+  const typePayloads: number[][] = [];
+  const getOrAddType = (paramCount: number, resultCount: number): number => {
+    const key = `${paramCount}:${resultCount}`;
+    let tIdx = typeIndexBySig.get(key);
+    if (tIdx === undefined) {
+      tIdx = typePayloads.length;
+      typeIndexBySig.set(key, tIdx);
+      typePayloads.push([
+        FUNC_TYPE,
+        ...encodeUnsignedLeb128(paramCount),
+        ...Array(paramCount).fill(VALTYPE_I32),
+        ...encodeUnsignedLeb128(resultCount),
+        ...Array(resultCount).fill(VALTYPE_I32),
+      ]);
+    }
+    return tIdx;
+  };
+
+  // Strip top-level import/data/elem/table clauses so func lookahead stays clean
+  const funcRegion = cleaned.replace(importRe, '').replace(dataRe, '').replace(elemRe, '');
+  const funcRe = /\(\s*func\s+(?:(\$[A-Za-z0-9_.-]+)\s+)?\(\s*export\s+"([^"]+)"\s*\)([\s\S]*?)\)(?=\s*(?:\(\s*(?:func|memory|global|table|elem)|\)\s*$))/g;
+  const rawFuncs: Array<{ sym?: string; name: string; inner: string }> = [];
   let m: RegExpExecArray | null;
   while ((m = funcRe.exec(funcRegion)) !== null) {
-    const name = m[1];
-    const inner = m[2];
+    if (m[1]) funcSymToIndex.set(m[1], imports.length + rawFuncs.length);
+    rawFuncs.push({ sym: m[1], name: m[2], inner: m[3] });
+  }
+
+  const importTypeIndices = imports.map((imp) => getOrAddType(imp.paramCount, imp.resultCount));
+
+  const funcs: Array<{ name: string; paramCount: number; localCount: number; resultCount: number; body: number[] }> = [];
+  for (const rf of rawFuncs) {
+    const { name, inner } = rf;
     let paramCount = 0;
-    const localNames = new Map<string, number>();
-    const paramRe = /\(\s*param\s+(?:(\$[A-Za-z0-9_.-]+)\s+)?i32\s*\)/g;
-    let pm: RegExpExecArray | null;
-    while ((pm = paramRe.exec(inner)) !== null) {
-      if (pm[1]) localNames.set(pm[1], paramCount);
-      paramCount += 1;
-    }
     let localCount = 0;
-    const localRe = /\(\s*local\s+(?:(\$[A-Za-z0-9_.-]+)\s+)?i32\s*\)/g;
-    let lm: RegExpExecArray | null;
-    while ((lm = localRe.exec(inner)) !== null) {
-      if (lm[1]) localNames.set(lm[1], paramCount + localCount);
-      localCount += 1;
+    let resultCount = 0;
+    const localNames = new Map<string, number>();
+    let bodyText = inner.trimStart();
+    const headerParamRe = /^\(\s*param\s+(?:(\$[A-Za-z0-9_.-]+)\s+)?i32\s*\)\s*/;
+    const headerResultRe = /^\(\s*result\s+i32\s*\)\s*/;
+    const headerLocalRe = /^\(\s*local\s+(?:(\$[A-Za-z0-9_.-]+)\s+)?i32\s*\)\s*/;
+    while (true) {
+      const hp = bodyText.match(headerParamRe);
+      if (hp) {
+        if (hp[1]) localNames.set(hp[1], paramCount);
+        paramCount += 1;
+        bodyText = bodyText.slice(hp[0].length);
+        continue;
+      }
+      const hr = bodyText.match(headerResultRe);
+      if (hr) {
+        resultCount = 1;
+        bodyText = bodyText.slice(hr[0].length);
+        continue;
+      }
+      const hl = bodyText.match(headerLocalRe);
+      if (hl) {
+        if (hl[1]) localNames.set(hl[1], paramCount + localCount);
+        localCount += 1;
+        bodyText = bodyText.slice(hl[0].length);
+        continue;
+      }
+      break;
     }
-    const resultCount = /\(\s*result\s+i32\s*\)/.test(inner) ? 1 : 0;
-    const bodyText = inner
-      .replace(/\(\s*param\s+(?:\$[A-Za-z0-9_.-]+\s+)?i32\s*\)/g, '')
-      .replace(/\(\s*local\s+(?:\$[A-Za-z0-9_.-]+\s+)?i32\s*\)/g, '')
-      .replace(/\(\s*result\s+i32\s*\)/g, '')
-      .trim();
+    bodyText = bodyText.trim();
     const tokens = bodyText.replace(/[()]/g, ' ').trim().split(/\s+/).filter(Boolean);
     const body: number[] = [];
     const totalLocals = paramCount + localCount;
@@ -1701,6 +2093,32 @@ export function parseWatSubset(wat: string): { ok: boolean; bytes: Uint8Array; e
           return { ok: false, bytes: new Uint8Array(0), exports: [], error: `Invalid call target "${ref}" in "${name}".` };
         }
         body.push(OP_CALL, ...encodeUnsignedLeb128(idx));
+      } else if (tok === 'call_indirect') {
+        let tIdx: number | undefined;
+        if (tokens[i + 1] === 'type') {
+          i += 2;
+          const n = Number(tokens[i]);
+          if (Number.isInteger(n) && n >= 0) tIdx = n;
+        } else {
+          let pCount = 0;
+          let rCount = 0;
+          while (i + 1 < tokens.length && tokens[i + 1] === 'param') {
+            i++;
+            while (i + 1 < tokens.length && tokens[i + 1] === 'i32') {
+              i++;
+              pCount++;
+            }
+          }
+          if (i + 1 < tokens.length && tokens[i + 1] === 'result' && tokens[i + 2] === 'i32') {
+            i += 2;
+            rCount = 1;
+          }
+          tIdx = getOrAddType(pCount, rCount);
+        }
+        if (tIdx === undefined) {
+          return { ok: false, bytes: new Uint8Array(0), exports: [], error: `Invalid call_indirect signature in "${name}".` };
+        }
+        body.push(OP_CALL_INDIRECT, ...encodeUnsignedLeb128(tIdx), 0x00);
       } else if (tok === 'i32.const') {
         const imm = Number(tokens[++i]);
         if (!Number.isSafeInteger(imm)) {
@@ -1731,6 +2149,7 @@ export function parseWatSubset(wat: string): { ok: boolean; bytes: Uint8Array; e
       else if (tok === 'memory.size') body.push(OP_MEMORY_SIZE, 0);
       else if (tok === 'memory.grow') body.push(OP_MEMORY_GROW, 0);
       else if (tok === 'drop') body.push(OP_DROP);
+      else if (tok === 'select') body.push(OP_SELECT);
       else if (tok === 'return') body.push(OP_RETURN);
       else if (tok === 'i32.eqz') body.push(OP_I32_EQZ);
       else if (tok === 'i32.add') body.push(OP_I32_ADD);
@@ -1760,27 +2179,21 @@ export function parseWatSubset(wat: string): { ok: boolean; bytes: Uint8Array; e
     return { ok: false, bytes: new Uint8Array(0), exports: [], error: 'No valid (func (export "...") ...) declarations found in WAT input.' };
   }
 
-  const typeIndexBySig = new Map<string, number>();
-  const typePayloads: number[][] = [];
-  const getOrAddType = (paramCount: number, resultCount: number): number => {
-    const key = `${paramCount}:${resultCount}`;
-    let tIdx = typeIndexBySig.get(key);
-    if (tIdx === undefined) {
-      tIdx = typePayloads.length;
-      typeIndexBySig.set(key, tIdx);
-      typePayloads.push([
-        FUNC_TYPE,
-        ...encodeUnsignedLeb128(paramCount),
-        ...Array(paramCount).fill(VALTYPE_I32),
-        ...encodeUnsignedLeb128(resultCount),
-        ...Array(resultCount).fill(VALTYPE_I32),
-      ]);
-    }
-    return tIdx;
-  };
-
-  const importTypeIndices = imports.map((imp) => getOrAddType(imp.paramCount, imp.resultCount));
   const funcTypeIndices = funcs.map((fn) => getOrAddType(fn.paramCount, fn.resultCount));
+
+  // Resolve elem references after function symbols are populated
+  const elementSegments: Array<{ offset: number; funcIndices: number[] }> = [];
+  for (const el of rawElems) {
+    const funcIndices: number[] = [];
+    for (const ref of el.refs) {
+      const idx = ref.startsWith('$') ? funcSymToIndex.get(ref) : Number(ref);
+      if (idx === undefined || !Number.isInteger(idx) || idx < 0) {
+        return { ok: false, bytes: new Uint8Array(0), exports: [], error: `Invalid element function reference "${ref}".` };
+      }
+      funcIndices.push(idx);
+    }
+    elementSegments.push({ offset: el.offset, funcIndices });
+  }
 
   const sections: number[] = [
     ...WASM_MAGIC,
@@ -1810,6 +2223,14 @@ export function parseWatSubset(wat: string): { ok: boolean; bytes: Uint8Array; e
 
   sections.push(...makeSection(3, makeVector(funcTypeIndices.map((idx) => encodeUnsignedLeb128(idx)))));
 
+  if (tableSpec) {
+    const entry =
+      tableSpec.max !== undefined
+        ? [FUNCREF_TYPE, 1, ...encodeUnsignedLeb128(tableSpec.min), ...encodeUnsignedLeb128(tableSpec.max)]
+        : [FUNCREF_TYPE, 0, ...encodeUnsignedLeb128(tableSpec.min)];
+    sections.push(...makeSection(4, makeVector([entry])));
+  }
+
   if (memSpec) {
     const entry =
       memSpec.max !== undefined
@@ -1836,7 +2257,27 @@ export function parseWatSubset(wat: string): { ok: boolean; bytes: Uint8Array; e
         const nameBytes = encodeUtf8(fn.name);
         return [...encodeUnsignedLeb128(nameBytes.length), ...nameBytes, EXPORT_FUNC, ...encodeUnsignedLeb128(imports.length + idx)];
       }))
-    ),
+    )
+  );
+
+  if (elementSegments.length > 0) {
+    sections.push(
+      ...makeSection(
+        9,
+        makeVector(
+          elementSegments.map((seg) => [
+            0x00, // active table 0
+            OP_I32_CONST,
+            ...encodeSignedLeb128(seg.offset),
+            OP_END,
+            ...makeVector(seg.funcIndices.map((fi) => encodeUnsignedLeb128(fi))),
+          ])
+        )
+      )
+    );
+  }
+
+  sections.push(
     ...makeSection(
       10,
       makeVector(funcs.map((fn) => {

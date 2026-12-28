@@ -118,9 +118,19 @@ export {
 
 export {
   inspectElf64Executable,
+  inspectMachO64Executable,
+  inspectPe32PlusExecutable,
   linkElf64Executable,
+  linkElf64Objects,
+  linkExecutable,
+  linkMachO64Executable,
+  linkPe32PlusExecutable,
   type Elf64ExecutableInspection,
   type Elf64LinkResult,
+  type ExecutableFormat,
+  type ExecutableLinkResult,
+  type MachO64ExecutableInspection,
+  type Pe32PlusExecutableInspection,
 } from './linker';
 
 export {
@@ -168,13 +178,18 @@ export {
 export {
   emitNativeObject,
   encodeArm64Function,
+  encodeArm64FunctionWithRelocs,
   encodeX86_64Function,
+  encodeX86_64FunctionWithRelocs,
   inspectNativeObject,
+  type Elf64RelocationInfo,
   type EncodedFunction,
+  type EncodedFunctionWithRelocs,
   type NativeArch,
   type NativeEmitResult,
   type NativeObjectFormat,
   type NativeObjectInspection,
+  type NativeRelocation,
 } from './native';
 
 export {

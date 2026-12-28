@@ -29,7 +29,7 @@ import { TOOLCHAIN_ADAPTERS, evaluateAdapterPlan } from './adapters';
 import { generateAbiStub, type AbiFormat } from './abi';
 import { evaluateSigningPlan } from './signing';
 import { parseLanguageToVlir } from './frontend_parsers';
-import { linkElf64Executable } from './linker';
+import { linkExecutable, type ExecutableFormat } from './linker';
 import { emitNativeObject, type NativeArch, type NativeObjectFormat } from './native';
 import { auditProvenancePolicy } from './provenance';
 import { lowerVuirToVlir, optimizeVlir } from './vlir';
@@ -868,8 +868,9 @@ export function runCliCommand(
         '  wasm    [--file <f>] [--write] [--out <f>] Emit verified i32 WebAssembly (.wasm) binary',
         '  wasm-run <export> [args...] [--file <f>] Execute export via internal Valdevra WASM interpreter',
         '  ir      [--layer vuir|vlir|vmir] [--arch x86-64|arm64] Inspect internal IR lowering pipeline',
-        '  native  [--arch x86-64|arm64] [--format elf64|pe-coff|macho64] [--write] Emit native object (.o/.obj)',
-        '  link    [--entry <fn>] [--language <l>] [--write] [--out <f>] Link standalone Linux x86-64 ELF64 binary',
+        '  native  [--file <f>] [--language <l>] [--arch x86-64|arm64] [--format elf64|pe-coff|macho64] [--write] Emit native object (.o/.obj)',
+        '  link    [--file <f>] [--language <l>] [--entry <fn>] [--arch x86-64|arm64] [--format elf64|pe32+|macho64] [--write] [--out <f>] Link standalone executable',
+        '  link-obj --obj <a.o> [--obj <b.o>...] [--entry <fn>] [--arch x86-64|arm64] [--write] [--out <f>] Link raw ELF64 .o files',
         '  provenance                         Audit Self-Development Policy provenance register',
         '  abi     [--format c|dts|rust|csharp] [--write] Generate C ABI / FFI / .d.ts binding stub',
         '  adapters [--language <l>] [--target <t>] Inspect optional host verification/bootstrap toolchains',
@@ -1851,11 +1852,14 @@ export function runCliCommand(
       return { command: rawInput, exitCode: 1, lines: [`Invalid --format "${fmtArg}". Expected elf64, pe-coff, or macho64.`] };
     }
     const sourceFile = getFlag('file') ?? context?.activeFileName ?? 'src/math.ts';
+    const inferredLang = inferLanguageFromFileName(sourceFile);
     const source =
       context?.activeSource ?? 'export function add(a: number, b: number): number {\n  return a + b;\n}\nexport const answer = 42;\n';
-    const langId = (getFlag('language') ?? 'typescript').toLowerCase();
-    const compiled = compileSource({ source, fileName: sourceFile, languageId: langId, targetId: archArg === 'arm64' ? 'linux-arm64' : 'linux-x64', optimize: true });
-    const vlir = optimizeVlir(lowerVuirToVlir(compiled.vuir, source)).module;
+    const langId = (getFlag('language') ?? (inferredLang?.languageId || 'typescript')).toLowerCase();
+    const parsed = parseLanguageToVlir({ languageId: langId, fileName: sourceFile, source });
+    const vlir = parsed.ok
+      ? optimizeVlir(parsed.vlir).module
+      : optimizeVlir(lowerVuirToVlir(compileSource({ source, fileName: sourceFile, languageId: langId, targetId: archArg === 'arm64' ? 'linux-arm64' : 'linux-x64', optimize: true }).vuir, source)).module;
     const emitted = emitNativeObject(vlir, {
       arch: archArg as NativeArch,
       format: fmtArg as NativeObjectFormat,
@@ -1867,6 +1871,12 @@ export function runCliCommand(
         `cpc native — ${emitted.format} (${emitted.arch})`,
         `  Bytes:     ${emitted.byteLength}`,
         `  Symbols:   ${emitted.symbols.map((s) => `${s.name} (+${s.offset}, ${s.size}B)`).join(', ') || 'none'}`,
+        ...(emitted.undefinedSymbols && emitted.undefinedSymbols.length > 0
+          ? [`  Externs:   ${emitted.undefinedSymbols.join(', ')}`]
+          : []),
+        ...(emitted.relocationCount !== undefined && emitted.relocationCount > 0
+          ? [`  Relas:     ${emitted.relocationCount}`]
+          : []),
         ...(emitted.skippedFunctions.length > 0 ? [`  Skipped:   ${emitted.skippedFunctions.join(', ')}`] : []),
         `  Note:      ${emitted.note}`,
       ],
@@ -1876,9 +1886,26 @@ export function runCliCommand(
         format: emitted.format,
         byteLength: emitted.byteLength,
         symbols: emitted.symbols,
+        ...(emitted.undefinedSymbols ? { undefinedSymbols: emitted.undefinedSymbols } : {}),
+        ...(emitted.relocationCount !== undefined ? { relocationCount: emitted.relocationCount } : {}),
         skippedFunctions: emitted.skippedFunctions,
         diagnostics: emitted.diagnostics,
         note: emitted.note,
+      },
+    };
+  }
+
+  if (cmd === 'link-obj') {
+    return {
+      command: rawInput,
+      exitCode: 1,
+      lines: [
+        'cpc link-obj requires local ELF64 .o files on disk via the terminal CLI:',
+        '  npm run cpc -- link-obj --obj dist/math.o --obj dist/main.o --entry main --write --out dist/app',
+      ],
+      json: {
+        ok: false,
+        error: 'link-obj requires local filesystem .o inputs via bin/cpc.ts.',
       },
     };
   }
@@ -1887,20 +1914,50 @@ export function runCliCommand(
     const entryName = getFlag('entry') ?? 'main';
     const rawArch = (getFlag('arch') ?? 'x86-64').toLowerCase();
     const arch = rawArch === 'arm64' || rawArch === 'aarch64' ? 'arm64' : 'x86-64';
+    const rawFmt = (getFlag('format') ?? 'elf64').toLowerCase();
+    const format: ExecutableFormat | null =
+      rawFmt === 'elf64' || rawFmt === 'elf'
+        ? 'elf64'
+        : rawFmt === 'pe32+' || rawFmt === 'pe' || rawFmt === 'exe' || rawFmt === 'pe-coff'
+        ? 'pe32+'
+        : rawFmt === 'macho64' || rawFmt === 'mach-o' || rawFmt === 'macho'
+        ? 'macho64'
+        : null;
+    if (!format) {
+      return {
+        command: rawInput,
+        exitCode: 1,
+        lines: [`Error: Unsupported --format "${rawFmt}". Expected elf64, pe32+, or macho64.`],
+        json: { ok: false, error: `Unsupported format "${rawFmt}".` },
+      };
+    }
     const sourceFile = getFlag('file') ?? context?.activeFileName ?? 'src/main.c';
     const inferredLang = inferLanguageFromFileName(sourceFile);
     const langId = (getFlag('language') ?? (inferredLang?.languageId || 'c')).toLowerCase();
     const source = context?.activeSource ?? 'int main(void) {\n  return 42;\n}\n';
     const parsed = parseLanguageToVlir({ languageId: langId, fileName: sourceFile, source });
+    const fallbackTarget =
+      format === 'pe32+'
+        ? (arch === 'arm64' ? 'windows-arm64' : 'windows-x64')
+        : format === 'macho64'
+        ? (arch === 'arm64' ? 'macos-arm64' : 'macos-x64')
+        : (arch === 'arm64' ? 'linux-arm64' : 'linux-x64');
     const vlir = parsed.ok
       ? optimizeVlir(parsed.vlir).module
-      : optimizeVlir(lowerVuirToVlir(compileSource({ source, fileName: sourceFile, languageId: langId, targetId: arch === 'arm64' ? 'linux-arm64' : 'linux-x64', optimize: true }).vuir, source)).module;
-    const linked = linkElf64Executable(vlir, { entryName, arch });
+      : optimizeVlir(lowerVuirToVlir(compileSource({ source, fileName: sourceFile, languageId: langId, targetId: fallbackTarget, optimize: true }).vuir, source)).module;
+    const linked = linkExecutable(vlir, { format, entryName, arch });
+    const label =
+      format === 'pe32+'
+        ? `PE32+ static executable (windows-${arch}, W^X/DEP)`
+        : format === 'macho64'
+        ? `Mach-O 64 static executable (macos-${arch}, unsigned)`
+        : `ELF64 static executable (linux-${arch}, zero libc)`;
     return {
       command: rawInput,
       exitCode: linked.ok ? 0 : 1,
       lines: [
-        `cpc link — ELF64 static executable (linux-${arch}, zero libc)`,
+        `cpc link — ${label}`,
+        `  Format:    ${linked.format}`,
         `  Entry:     _start -> ${linked.entrySymbol} @ 0x${linked.entryPoint.toString(16)}`,
         `  Arch:      ${linked.arch}`,
         `  Bytes:     ${linked.byteLength}`,
@@ -1909,6 +1966,7 @@ export function runCliCommand(
       ],
       json: {
         ok: linked.ok,
+        format: linked.format,
         arch: linked.arch,
         entryPoint: linked.entryPoint,
         entrySymbol: linked.entrySymbol,

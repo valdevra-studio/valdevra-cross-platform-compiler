@@ -72,7 +72,7 @@ const PLATFORM_CARDS = [
     name: 'Linux',
     tag: 'x64 · ARM64',
     formats: 'ELF64, .so, .a, .deb, AppImage',
-    note: 'Native ELF64 and runtime targets delegate to installed host compilers discovered by cpc doctor.',
+    note: 'Internal zero-libc ELF64 compiler and static linker across all 20 languages (cpc link / link-obj); optional host toolchains discovered by cpc doctor remain available.',
     presetLang: 'c',
     presetTarget: 'linux-x64',
   },
@@ -139,9 +139,9 @@ export function OverviewPage({
       (t) => t.available && ['gcc', 'gpp', 'python3', 'perl', 'node'].includes(t.id)
     );
     if (linuxTools.length === 0) {
-      return 'Native ELF64 and runtime targets delegate to installed host compilers discovered by cpc doctor.';
+      return 'Internal zero-libc ELF64 compiler and static linker across all 20 languages (cpc link / link-obj).';
     }
-    return `Verified live on this host via ${linuxTools.map((t) => t.binary).join(', ')}.`;
+    return `Internal zero-libc ELF64 backend built in; optional host tools detected: ${linuxTools.map((t) => t.binary).join(', ')}.`;
   }, [toolchains]);
 
   const handleCopyInstall = async () => {

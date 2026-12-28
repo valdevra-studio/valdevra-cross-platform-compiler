@@ -2,7 +2,15 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { compileSource } from './pipeline';
 import { lowerVuirToVlir, optimizeVlir } from './vlir';
-import { emitNativeObject, encodeArm64Function, encodeX86_64Function, inspectNativeObject } from './native';
+import { parseLanguageToVlir } from './frontend_parsers';
+import {
+  emitNativeObject,
+  encodeArm64Function,
+  encodeArm64FunctionWithRelocs,
+  encodeX86_64Function,
+  encodeX86_64FunctionWithRelocs,
+  inspectNativeObject,
+} from './native';
 
 test('encodeX86_64Function and encodeArm64Function emit canonical instruction bytes', () => {
   const source = 'export const zero = 0;\nexport const answer = 42;\nexport function add(a: number, b: number): number { return a + b; }\n';
@@ -64,4 +72,63 @@ test('emitNativeObject reports NAT-002 when no functions match encoder subset an
 
   assert.equal(inspectNativeObject(new Uint8Array([1, 2, 3])).valid, false);
   assert.equal(inspectNativeObject(new Uint8Array(64)).valid, false);
+});
+
+test('WithRelocs encoders emit call relocation metadata while leaf encoders return null', () => {
+  const cSrc = [
+    'int helper(int x) { return x + 1; }',
+    'int main(void) { return helper(41); }',
+  ].join('\n');
+  const parsed = parseLanguageToVlir({ languageId: 'c', fileName: 'call.c', source: cSrc });
+  assert.equal(parsed.ok, true);
+  const mainFn = parsed.vlir.functions.find((f) => f.name === 'main')!;
+
+  const x64 = encodeX86_64FunctionWithRelocs(mainFn);
+  assert.ok(x64);
+  assert.equal(x64.relocations.length, 1);
+  assert.equal(x64.relocations[0].symbol, 'helper');
+  assert.equal(x64.relocations[0].kind, 'x86_64-pc32');
+  assert.equal(x64.relocations[0].addend, -4);
+  assert.equal(encodeX86_64Function(mainFn), null);
+
+  const arm = encodeArm64FunctionWithRelocs(mainFn);
+  assert.ok(arm);
+  assert.equal(arm.relocations.length, 1);
+  assert.equal(arm.relocations[0].symbol, 'helper');
+  assert.equal(arm.relocations[0].kind, 'arm64-call26');
+  assert.equal(arm.relocations[0].addend, 0);
+  assert.equal(encodeArm64Function(mainFn), null);
+});
+
+test('emitNativeObject(elf64) emits .rodata, .rela.text, and SHN_UNDEF externs for CFG + cross-module calls + stdout I/O', () => {
+  const cSrc = [
+    'int main(void) {',
+    '  puts("hi");',
+    '  print_i32(ext_compute(6));',
+    '  return 0;',
+    '}',
+  ].join('\n');
+  const parsed = parseLanguageToVlir({ languageId: 'c', fileName: 'caller.c', source: cSrc });
+  assert.equal(parsed.ok, true);
+
+  for (const arch of ['x86-64', 'arm64'] as const) {
+    const obj = emitNativeObject(parsed.vlir, { arch, format: 'elf64' });
+    assert.equal(obj.ok, true, `${arch}: ${obj.note}`);
+    assert.ok((obj.relocationCount ?? 0) >= (arch === 'x86-64' ? 3 : 4));
+
+    const inspected = inspectNativeObject(obj.bytes);
+    assert.equal(inspected.valid, true);
+    assert.equal(inspected.format, 'elf64');
+    assert.equal(inspected.arch, arch);
+    assert.ok(inspected.sections.some((s) => s.name === '.rodata'));
+    assert.ok(inspected.sections.some((s) => s.name === '.rela.text'));
+    assert.ok(inspected.undefinedSymbols?.includes('ext_compute'));
+    assert.ok(inspected.undefinedSymbols?.includes('__valdevra_print_i32'));
+    assert.ok(inspected.relocations?.some((r) => r.symbol === '.rodata' && r.section === '.text'));
+    assert.ok(
+      inspected.relocations?.some(
+        (r) => r.symbol === 'ext_compute' && r.type === (arch === 'x86-64' ? 2 : 283)
+      )
+    );
+  }
 });

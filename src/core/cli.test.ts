@@ -115,3 +115,52 @@ test('createCompiler session enforces wildcard permission ban and exposes WASM, 
   assert.equal(sig.status, 'unsigned-dev-allowed');
   compiler.dispose();
 });
+
+test('cpc native --file + cpc link-obj compiles and links Rust, C, and Go .o files into executable ELF64', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cpc-linkobj-'));
+  try {
+    fs.writeFileSync(
+      path.join(tmp, 'math.rs'),
+      'pub fn fib(n: i32) -> i32 {\n  if n <= 1 { return n; }\n  fib(n - 1) + fib(n - 2)\n}\npub fn square(x: i32) -> i32 {\n  x * x\n}\n'
+    );
+    fs.writeFileSync(
+      path.join(tmp, 'report.c'),
+      'int report(int n) {\n  int nums[3] = { 10, 12, 20 };\n  int sum = 0;\n  for (int i = 0; i < 3; i++) { sum += nums[i]; }\n  puts("CLI Rust+C+Go OK");\n  print_i32(fib(n));\n  print_i32(sum);\n  return square(6);\n}\n'
+    );
+    fs.writeFileSync(
+      path.join(tmp, 'main.go'),
+      'package main\nfunc main() int {\n  v := report(10)\n  fmt.Println(v)\n  return 0\n}\n'
+    );
+
+    const o1 = runCpc(['native', '--file', 'math.rs', '--format', 'elf64', '--write', '--out', 'dist/math.o', '--json'], tmp);
+    const o2 = runCpc(['native', '--file', 'report.c', '--format', 'elf64', '--write', '--out', 'dist/report.o', '--json'], tmp);
+    const o3 = runCpc(['native', '--file', 'main.go', '--format', 'elf64', '--write', '--out', 'dist/main.o', '--json'], tmp);
+    assert.equal(o1.status, 0, o1.stdout + o1.stderr);
+    assert.equal(o2.status, 0, o2.stdout + o2.stderr);
+    assert.equal(o3.status, 0, o3.stdout + o3.stderr);
+
+    // Path traversal refusal and missing --obj handling
+    assert.notEqual(runCpc(['link-obj', '--obj', '../outside.o'], tmp).status, 0);
+    assert.notEqual(runCpc(['link-obj'], tmp).status, 0);
+
+    const linked = runCpc(
+      ['link-obj', '--obj', 'dist/math.o', '--obj', 'dist/report.o', '--obj', 'dist/main.o', '--entry', 'main', '--write', '--out', 'dist/app', '--json'],
+      tmp
+    );
+    assert.equal(linked.status, 0, linked.stdout + linked.stderr);
+    const lj = JSON.parse(linked.stdout) as { ok: boolean; segments: number; sha256: string };
+    assert.equal(lj.ok, true);
+    assert.equal(lj.segments, 2);
+    const binPath = path.join(tmp, 'dist/app');
+    assert.equal(createHash('sha256').update(fs.readFileSync(binPath)).digest('hex'), lj.sha256);
+
+    if (process.platform === 'linux' && process.arch === 'x64') {
+      const run = spawnSync(binPath, [], { timeout: 2000, encoding: 'utf8' });
+      assert.equal(run.status, 0, run.stderr);
+      assert.equal(run.stdout, 'CLI Rust+C+Go OK\n55\n42\n36\n');
+    }
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
