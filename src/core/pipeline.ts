@@ -32,6 +32,7 @@ import { parseLanguageToVlir } from './frontend_parsers';
 import { linkExecutable, type ExecutableFormat } from './linker';
 import { emitNativeObject, type NativeArch, type NativeObjectFormat } from './native';
 import { auditProvenancePolicy } from './provenance';
+import { runProjectAudit, type ProjectAuditReport } from './auditor';
 import { lowerVuirToVlir, optimizeVlir } from './vlir';
 import { lowerVlirToVmir } from './vmir';
 import { compileVuirToWasm, executeWasmInternal } from './wasm';
@@ -818,6 +819,7 @@ export function runCliCommand(
       }>;
     };
     ecosystemReport?: EcosystemReport;
+    projectAudit?: ProjectAuditReport;
   }
 ): CliCommandOutput {
   const input = rawInput.trim().replace(/^cpc\s+/, '');
@@ -875,7 +877,7 @@ export function runCliCommand(
         '  abi     [--format c|dts|rust|csharp] [--write] Generate C ABI / FFI / .d.ts binding stub',
         '  adapters [--language <l>] [--target <t>] Inspect optional host verification/bootstrap toolchains',
         '  signing  [--target <t>] [--release] Inspect distribution signing requirements & command plan',
-        '  audit                              Audit core dependency & supply-chain rules',
+        '  audit [--repo]                     Audit core deps, cycles, delegation & evidence completion',
         '  doctor                             Audit core dependencies & host toolchains',
         '  toolchains                         Show probed external compiler availability',
         '  check                              Run compatibility check on active file',
@@ -1114,6 +1116,36 @@ export function runCliCommand(
   }
 
   if (cmd === 'audit') {
+    if (tokens.includes('--repo') || tokens.includes('--project')) {
+      const report = context?.projectAudit ?? runProjectAudit();
+      const lines = [
+        `Valdevra CPC Automated Project Auditor (v${report.auditVersion} · ${report.methodology})`,
+        `  Overall:      ${report.overallCompletionPercent}% evidence-based completion (${report.releaseReadiness})`,
+        `  Core 3P Deps: ${report.coreThirdPartyRuntimeDeps} (policy compliant: ${report.policyCompliantCore ? 'yes' : 'no'})`,
+        `  Engines:      ${report.engineSummary.completionPercent}% (${report.engineSummary.implemented} implemented, ${report.engineSummary.partial} partial, ${report.engineSummary.planned} planned)`,
+        `  Languages:    ${report.languageSummary.completionPercent}% (${report.languageSummary.withNativeFrontendParser}/${report.languageSummary.total} native VLIR/ELF64 subset parsers)`,
+        `  Architectures:${report.architectureSummary.completionPercent}% (${report.architectureSummary.items.map((a) => `${a.id}=${a.completionPercent}%`).join(', ')})`,
+        `  Platforms:    ${report.platformSummary.completionPercent}% (${report.platformSummary.items.map((p) => `${p.id}=${p.completionPercent}%`).join(', ')})`,
+        `  Interop:      ${report.interopSummary.completionPercent}% (${report.interopSummary.total} contracts)`,
+      ];
+      if (report.sourceScan) {
+        lines.push(
+          `  Source Scan:  ${report.sourceScan.filesScanned} core modules · ${report.sourceScan.testFilesFound} test files · ${report.sourceScan.externalRuntimeImports.length} external imports · ${report.sourceScan.circularDependencies.length} cycles · ${report.sourceScan.hostWasmDelegations.length} WASM delegations · ${report.sourceScan.placeholderMarkers.length} markers`
+        );
+      }
+      if (report.findings.length > 0) {
+        lines.push(`  Findings (${report.findings.length}):`);
+        for (const f of report.findings.slice(0, 12)) {
+          lines.push(`    [${f.severity.toUpperCase()}] ${f.id}${f.file ? ` (${f.file}${f.line ? `:${f.line}` : ''})` : ''} — ${f.message}`);
+        }
+      }
+      return {
+        command: rawInput,
+        exitCode: report.releaseReadiness === 'blocked' ? 1 : 0,
+        lines,
+        json: report,
+      };
+    }
     const langId = (getFlag('language') ?? 'typescript').toLowerCase();
     const targetId = (getFlag('target') ?? 'web').toLowerCase();
     const profile = (getFlag('profile') ?? (targetId === 'web' ? 'web-app' : 'native-cli')) as AppProfile;
@@ -1124,7 +1156,19 @@ export function runCliCommand(
       profile,
       availableToolchains: context?.toolchains,
     });
-    const gates = evaluateReleaseGates(plan, context?.toolchains ?? []);
+    const coreAudit = context?.projectAudit;
+    const gates = evaluateReleaseGates(
+      plan,
+      context?.toolchains ?? [],
+      coreAudit
+        ? {
+            coreAuditPassed: coreAudit.policyCompliantCore,
+            coreAuditDetail: coreAudit.policyCompliantCore
+              ? `Verified ${coreAudit.sourceScan?.filesScanned ?? 0} core file(s): 0 external runtime deps, 0 cycles.`
+              : `Audit failed: ${coreAudit.coreThirdPartyRuntimeDeps} external runtime import(s) detected in core.`,
+          }
+        : undefined
+    );
     const failedCount = gates.filter((g) => g.status === 'fail').length;
     return {
       command: rawInput,
@@ -1377,7 +1421,7 @@ export function runCliCommand(
       lines: [
         'cpc test — Core verification suites',
         '  Run automated unit tests with: npm test',
-        '  Suites: compiler, bundler, sbom, workspace, diff, session, packages, wasm, adapters, abi, signing, vlir, vmir, native, linker, frontend_parsers, provenance, cli (node:test via tsx)',
+        '  Suites: compiler, bundler, sbom, workspace, diff, session, packages, wasm, adapters, abi, signing, vlir, vmir, native, linker, frontend_parsers, provenance, auditor, cli (node:test via tsx)',
       ],
       json: {
         command: 'npm test',
@@ -1416,7 +1460,19 @@ export function runCliCommand(
       profile,
       availableToolchains: context?.toolchains,
     });
-    const gates = evaluateReleaseGates(plan, context?.toolchains ?? []);
+    const coreAudit = context?.projectAudit;
+    const gates = evaluateReleaseGates(
+      plan,
+      context?.toolchains ?? [],
+      coreAudit
+        ? {
+            coreAuditPassed: coreAudit.policyCompliantCore,
+            coreAuditDetail: coreAudit.policyCompliantCore
+              ? `Verified ${coreAudit.sourceScan?.filesScanned ?? 0} core file(s): 0 external runtime deps, 0 cycles.`
+              : `Audit failed: ${coreAudit.coreThirdPartyRuntimeDeps} external runtime import(s) detected in core.`,
+          }
+        : undefined
+    );
     const failed = gates.filter((g) => g.status === 'fail');
     const warns = gates.filter((g) => g.status === 'warn');
     return {

@@ -203,6 +203,16 @@ export {
 } from './provenance';
 
 export {
+  runProjectAudit,
+  scanCoreSources,
+  type AuditFinding,
+  type AuditSourceFile,
+  type CoreSourceScanResult,
+  type EvidenceBreakdownItem,
+  type ProjectAuditReport,
+} from './auditor';
+
+export {
   TOOLCHAIN_ADAPTERS,
   evaluateAdapterPlan,
   getAdapterById,

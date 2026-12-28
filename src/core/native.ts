@@ -186,7 +186,12 @@ function needsCfgEncoder(fn: VlirFunction): boolean {
   return false;
 }
 
-function encodeX86_64CfgFunction(fn: VlirFunction): EncodedFunctionWithRelocs | null {
+export type NativeTargetAbi = 'elf64-linux' | 'pe32+' | 'macho64';
+
+function encodeX86_64CfgFunction(
+  fn: VlirFunction,
+  targetAbi: NativeTargetAbi = 'elf64-linux'
+): EncodedFunctionWithRelocs | null {
   if (fn.params.length > 6 || fn.blocks.length === 0) return null;
 
   const vregSlots = new Map<string, number>();
@@ -325,13 +330,28 @@ function encodeX86_64CfgFunction(fn: VlirFunction): EncodedFunctionWithRelocs | 
       } else if (ins.op === 'write_str' || ins.op === 'write_err_str') {
         const sym = `__str:${ins.stringId}`;
         const fd = ins.op === 'write_err_str' ? 0x02 : 0x01;
-        code.push(0xb8, 0x01, 0x00, 0x00, 0x00); // mov eax, 1 (SYS_write)
-        code.push(0xbf, fd, 0x00, 0x00, 0x00); // mov edi, fd (1=stdout, 2=stderr)
-        code.push(0x48, 0x8d, 0x35, 0x00, 0x00, 0x00, 0x00); // lea rsi, [rip + disp32]
-        relocations.push({ offset: code.length - 4, symbol: sym, kind: 'x86_64-pc32', addend: -4 });
-        code.push(0xba, 0x00, 0x00, 0x00, 0x00); // mov edx, len32
-        relocations.push({ offset: code.length - 4, symbol: sym, kind: 'x86_64-rodata-len', addend: 0 });
-        code.push(0x0f, 0x05); // syscall
+        if (targetAbi === 'pe32+') {
+          code.push(0xbf, fd, 0x00, 0x00, 0x00); // mov edi, fd (1=stdout, 2=stderr)
+          code.push(0x48, 0x8d, 0x35, 0x00, 0x00, 0x00, 0x00); // lea rsi, [rip + disp32]
+          relocations.push({ offset: code.length - 4, symbol: sym, kind: 'x86_64-pc32', addend: -4 });
+          code.push(0xba, 0x00, 0x00, 0x00, 0x00); // mov edx, len32
+          relocations.push({ offset: code.length - 4, symbol: sym, kind: 'x86_64-rodata-len', addend: 0 });
+          code.push(0xe8, 0x00, 0x00, 0x00, 0x00); // call __valdevra_write_str
+          relocations.push({
+            offset: code.length - 4,
+            symbol: '__valdevra_write_str',
+            kind: 'x86_64-pc32',
+            addend: -4,
+          });
+        } else {
+          code.push(0xb8, 0x01, 0x00, 0x00, 0x00); // mov eax, 1 (SYS_write)
+          code.push(0xbf, fd, 0x00, 0x00, 0x00); // mov edi, fd (1=stdout, 2=stderr)
+          code.push(0x48, 0x8d, 0x35, 0x00, 0x00, 0x00, 0x00); // lea rsi, [rip + disp32]
+          relocations.push({ offset: code.length - 4, symbol: sym, kind: 'x86_64-pc32', addend: -4 });
+          code.push(0xba, 0x00, 0x00, 0x00, 0x00); // mov edx, len32
+          relocations.push({ offset: code.length - 4, symbol: sym, kind: 'x86_64-rodata-len', addend: 0 });
+          code.push(0x0f, 0x05); // syscall
+        }
       } else if (ins.op === 'write_i32') {
         const vs = vregSlots.get(ins.value);
         if (vs === undefined) return null;
@@ -436,8 +456,11 @@ function encodeX86_64CfgFunction(fn: VlirFunction): EncodedFunctionWithRelocs | 
   return { bytes: Uint8Array.from(code), relocations };
 }
 
-export function encodeX86_64FunctionWithRelocs(fn: VlirFunction): EncodedFunctionWithRelocs | null {
-  if (needsCfgEncoder(fn)) return encodeX86_64CfgFunction(fn);
+export function encodeX86_64FunctionWithRelocs(
+  fn: VlirFunction,
+  targetAbi: NativeTargetAbi = 'elf64-linux'
+): EncodedFunctionWithRelocs | null {
+  if (needsCfgEncoder(fn)) return encodeX86_64CfgFunction(fn, targetAbi);
   if (fn.params.length > 6) return null;
   const insts = fn.blocks[0].instructions;
   const code: number[] = [];
@@ -623,7 +646,10 @@ export function encodeX86_64Function(fn: VlirFunction): Uint8Array | null {
  * supporting arithmetic, bitwise, shift, comparison, and inter-function `bl`
  * calls (up to 8 i32 args in w0..w7) with strict 16-byte SP alignment.
  */
-function encodeArm64CfgFunction(fn: VlirFunction): EncodedFunctionWithRelocs | null {
+function encodeArm64CfgFunction(
+  fn: VlirFunction,
+  targetAbi: NativeTargetAbi = 'elf64-linux'
+): EncodedFunctionWithRelocs | null {
   if (fn.params.length > 8 || fn.blocks.length === 0) return null;
 
   const vregSlots = new Map<string, number>();
@@ -772,8 +798,18 @@ function encodeArm64CfgFunction(fn: VlirFunction): EncodedFunctionWithRelocs | n
         words.push(0x91000021); // add x1, x1, #pageoff
         relocations.push({ offset: words.length * 4, symbol: sym, kind: 'arm64-rodata-len', addend: 0 });
         words.push(0xd2800002); // movz x2, #len16
-        words.push(0xd2800808); // movz x8, #64 (SYS_write)
-        words.push(0xd4000001); // svc #0
+        if (targetAbi === 'pe32+') {
+          relocations.push({
+            offset: words.length * 4,
+            symbol: '__valdevra_write_str',
+            kind: 'arm64-call26',
+            addend: 0,
+          });
+          words.push(0x94000000); // bl __valdevra_write_str
+        } else {
+          words.push(0xd2800808); // movz x8, #64 (SYS_write)
+          words.push(0xd4000001); // svc #0
+        }
       } else if (ins.op === 'write_i32') {
         const vs = vregSlots.get(ins.value);
         if (vs === undefined) return null;
@@ -887,8 +923,11 @@ function encodeArm64CfgFunction(fn: VlirFunction): EncodedFunctionWithRelocs | n
   return { bytes: Uint8Array.from(out), relocations };
 }
 
-export function encodeArm64FunctionWithRelocs(fn: VlirFunction): EncodedFunctionWithRelocs | null {
-  if (needsCfgEncoder(fn)) return encodeArm64CfgFunction(fn);
+export function encodeArm64FunctionWithRelocs(
+  fn: VlirFunction,
+  targetAbi: NativeTargetAbi = 'elf64-linux'
+): EncodedFunctionWithRelocs | null {
+  if (needsCfgEncoder(fn)) return encodeArm64CfgFunction(fn, targetAbi);
   if (fn.params.length > 8) return null;
   const insts = fn.blocks[0].instructions;
   const words: number[] = [];

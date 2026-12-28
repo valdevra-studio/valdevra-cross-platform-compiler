@@ -155,7 +155,7 @@ export const COMPONENT_PROVENANCE_REGISTER: ComponentProvenance[] = [
     licensingStatus: 'first-party-owned',
     status: 'partial',
     verificationSuites: ['compiler.test.ts', 'vlir.test.ts', 'bundler.test.ts'],
-    limitations: 'Constant folding, dead-code/block elimination, algebraic simplification, and web tree-shaking implemented; loop optimizations, LICM, and inlining are planned.',
+    limitations: 'Constant folding, pure-leaf single-block function inlining, algebraic/bitwise/self/double-negation identities, strength reduction (power-of-2 mul -> shl, mul -1 -> neg, div_s/rem_s 1), constant & degenerate branch folding, dead-block elimination, dominator-based natural-loop invariant code motion (LICM), intra-block store-to-load forwarding, local CSE with commutative canonicalization, fixed-point dead instruction elimination (DCE), and web tree-shaking implemented; loop unrolling and multi-block inlining remain planned.',
   },
   {
     id: 'internal-native-codegen-engine',
@@ -200,7 +200,7 @@ export const COMPONENT_PROVENANCE_REGISTER: ComponentProvenance[] = [
     licensingStatus: 'first-party-owned',
     status: 'partial',
     verificationSuites: ['native.test.ts', 'linker.test.ts'],
-    limitations: 'Emits standard relocatable ELF64 objects (.o with .text, .rodata, .rela.text, and SHN_UNDEF externs), PE/COFF (.obj), and Mach-O 64 (.o), AND statically links BOTH single-module VLIR and multi-object raw ELF64 (.o + .o) images into W^X/R+X executables with separate PF_R .rodata segments, standard ELF64 relocation patching (R_X86_64_PC32/PLT32, R_AARCH64_CALL26, R_AARCH64_ADR_PREL_PG_HI21, R_AARCH64_ADD_ABS_LO12_NC), duplicate-symbol (LNK-006), arch-mismatch (LNK-007), invalid-object (LNK-008), unresolved-symbol (LNK-003), and non-Linux I/O (LNK-005) diagnostics, plus on-demand zero-libc __valdevra_print_i32 and __valdevra_read_i32 helpers; dynamic linking, Win32 IAT WriteFile/ExitProcess thunks, and Apple codesign signing remain planned.',
+    limitations: 'Emits standard relocatable ELF64 objects (.o with .text, .rodata, .rela.text, and SHN_UNDEF externs), PE/COFF (.obj), and Mach-O 64 (.o), statically links BOTH single-module VLIR and multi-object raw ELF64 (.o + .o) images into W^X/R+X executables with separate PF_R .rodata segments, standard ELF64 relocation patching (R_X86_64_PC32/PLT32, R_AARCH64_CALL26, R_AARCH64_ADR_PREL_PG_HI21, R_AARCH64_ADD_ABS_LO12_NC), duplicate-symbol (LNK-006), arch-mismatch (LNK-007), invalid-object (LNK-008), unresolved-symbol (LNK-003), and unsupported-I/O (LNK-005) diagnostics, emits PE32+ executables with R-only .rodata and .idata import tables binding KERNEL32.DLL!ExitProcess, GetStdHandle, WriteFile, and ReadFile (full console stdin/stdout/stderr via ABI-aware __valdevra_write_str/__valdevra_print_i32/__valdevra_read_byte/__valdevra_read_i32 helpers), plus on-demand Linux zero-libc __valdevra_print_i32 and __valdevra_read_i32 helpers; dynamic linking, Authenticode signing, macOS libSystem I/O, and Apple codesign signing remain planned.',
   },
   {
     id: 'internal-runtime-engine',
@@ -215,7 +215,7 @@ export const COMPONENT_PROVENANCE_REGISTER: ComponentProvenance[] = [
     licensingStatus: 'first-party-owned',
     status: 'partial',
     verificationSuites: ['wasm.test.ts'],
-    limitations: 'Pure-TS WebAssembly interpreter with imports, funcref tables/elements, call_indirect, data segments, linear memory, globals, structured control flow (block/loop/if/else/br/br_if), resource limits, and wired in-memory WASI Preview 1 host (fd_write/proc_exit); GC, threads, exceptions, and native language runtimes remain planned.',
+    limitations: 'Pure-TS WebAssembly interpreter with all four v1 numeric value types (i32, i64 via BigInt, IEEE-754 f32/f64 with demote/promote/wrap/extend), full i32/i64 scalar opcodes (unsigned div/rem/cmp, clz/ctz/popcnt, shr_u/rotl/rotr, and all signed/unsigned 8/16/32-bit loads/stores), imports, funcref tables/elements, call_indirect, active & passive data segments, DataCount (section 12), Bulk Memory ops (memory.init/data.drop/memory.copy/memory.fill), linear memory, globals, structured control flow (block/loop/if/else/br/br_if), resource limits, and wired in-memory WASI Preview 1 host (fd_write/proc_exit); SIMD, GC, threads, exceptions, and native language runtimes remain planned.',
   },
   {
     id: 'internal-binary-engine',
@@ -245,7 +245,7 @@ export const COMPONENT_PROVENANCE_REGISTER: ComponentProvenance[] = [
     licensingStatus: 'first-party-owned',
     status: 'partial',
     verificationSuites: ['wasm.test.ts'],
-    limitations: 'Internal binary encoder, decoder, operand-stack type validator, pure-TS interpreter (imports, funcref tables/elements, call_indirect, data segments, linear memory, globals, block/loop/if/else/br/br_if), WAT subset parser, and wired in-memory WASI Preview 1 host with zero host WebAssembly delegation; float/SIMD ops, non-i32 value types, and passive segments remain planned.',
+    limitations: 'Internal binary encoder, decoder, typed i32/i64/f32/f64 operand-stack validator, pure-TS interpreter (imports, funcref tables/elements, call_indirect, active & passive data segments, DataCount section 12, Bulk Memory memory.init/data.drop/memory.copy/memory.fill, 64-bit BigInt i64 arithmetic/shifts/memory/wrap/extend, IEEE-754 f32/f64 arithmetic/sqrt/abs/neg/memory/conversions/demote/promote, linear memory, globals, block/loop/if/else/br/br_if), WAT subset parser, and wired in-memory WASI Preview 1 host with zero host WebAssembly delegation; SIMD ops remain planned.',
   },
   {
     id: 'internal-platform-engine',
@@ -292,8 +292,8 @@ export function auditProvenancePolicy(): ProvenanceAuditReport {
 
   const honestGaps = [
     'All 20 of 20 registered programming languages now lower dedicated per-language structured control flow, recursion, fixed-size i32 stack arrays (including authentic 1-based indexing in Lua/R and multi-clause pattern matching in Erlang), and zero-libc Linux stdout I/O directly to native ELF64 executables; full language grammars, type checkers, heap/string memory models, exceptions, concurrency, and standard libraries remain in progress.',
-    'Internal static linker now emits standard relocatable ELF64 objects (.o with .rodata, .rela.text, SHN_UNDEF externs) and links BOTH single-module VLIR and multi-object raw ELF64 (.o + .o) files into W^X/R+X executables with separate PF_R .rodata segments and Linux zero-libc SYS_write stdout I/O (verified cross-language native x86-64 execution), plus structurally valid Windows PE32+ and unsigned macOS Mach-O 64 executables; Win32 IAT WriteFile/ExitProcess thunks, macOS codesign signing, floating-point SSE/NEON, and dynamic linking remain planned.',
-    'Internal WebAssembly engine now executes operand-stack type checking, funcref tables, element segments, call_indirect, function imports, data segments, linear memory, globals, structured control flow, and wired in-memory WASI Preview 1 calls (fd_write/proc_exit) with zero host WebAssembly delegation; float/SIMD ops, non-i32 value types, and passive segments remain planned.',
+    'Internal static linker now emits standard relocatable ELF64 objects (.o with .rodata, .rela.text, SHN_UNDEF externs) and links BOTH single-module VLIR and multi-object raw ELF64 (.o + .o) files into W^X/R+X executables with separate PF_R .rodata segments and Linux zero-libc SYS_write stdout I/O (verified cross-language native x86-64 execution), plus structurally valid Windows PE32+ executables with R-only .rodata and .idata import tables binding KERNEL32.DLL!ExitProcess, GetStdHandle, WriteFile, and ReadFile for full console stdin/stdout/stderr (x86-64 & ARM64) and unsigned macOS Mach-O 64 executables; macOS libSystem I/O, Authenticode/macOS codesign signing, floating-point SSE/NEON, and dynamic linking remain planned.',
+    'Internal WebAssembly engine now executes all four v1 numeric value types (i32, i64 via BigInt, IEEE-754 f32 & f64) and full i32/i64 scalar opcode coverage (0x28..0x3e memory loads/stores, 0x45..0x66 signed/unsigned/float comparisons, 0x67..0x8a arithmetic/unsigned div-rem/clz/ctz/popcnt/shifts/rotates) with typed operand-stack validation, funcref tables, element segments, call_indirect, function imports, active & passive data segments (DataCount section 12), Bulk Memory ops (memory.init, data.drop, memory.copy, memory.fill), linear memory, globals, structured control flow, and wired in-memory WASI Preview 1 calls (fd_write/proc_exit) with zero host WebAssembly delegation; SIMD, GC, threads, and exception handling remain planned.',
     'Self-hosting milestone (CPC compiling its own source without Node/tsc bootstrap) has not yet been achieved.',
     'Distribution code signing (Apple codesign, Android apksigner, Windows signtool) remains an external OS authorization boundary.',
   ];

@@ -26,6 +26,9 @@ import { LANGUAGES, TARGETS } from '../core/registry';
 import type { SampleFile } from '../core/samples';
 import type { CompilationResult, ToolchainStatus } from '../core/types';
 import { serializeVuir } from '../core/vuir';
+import { parseLanguageToVlir } from '../core/frontend_parsers';
+import { lowerVuirToVlir, optimizeVlir, serializeVlir } from '../core/vlir';
+import { lowerVlirToVmir, serializeVmir, type VmirArch } from '../core/vmir';
 import { computeLineDiff, formatUnifiedPatch } from '../core/diff';
 import {
   groupForLanguage,
@@ -140,6 +143,8 @@ export function WorkbenchView({
   onCompile,
 }: WorkbenchViewProps) {
   const [activeTab, setActiveTab] = useState<OutputTab>('output');
+  const [irLayer, setIrLayer] = useState<'vuir' | 'vlir' | 'vmir'>('vuir');
+  const [vmirArch, setVmirArch] = useState<VmirArch>('x86-64');
   const [outputSubView, setOutputSubView] = useState<'code' | 'diff' | 'sourcemap'>('code');
   const [copied, setCopied] = useState(false);
   const [wordWrap, setWordWrap] = useState(false);
@@ -230,6 +235,34 @@ export function WorkbenchView({
     return computeLineDiff(source, result.outputCode);
   }, [activeTab, effectiveOutputSubView, source, result.outputCode]);
 
+  const irArtifact = useMemo(() => {
+    if (activeTab !== 'vuir') return null;
+    if (irLayer === 'vuir') {
+      return {
+        text: serializeVuir(result.vuir),
+        ext: 'vuir.json',
+        meta: `VUIR v${result.vuir.vuirVersion} · ${result.vuir.metadata.nodeCount} nodes`,
+      };
+    }
+    const parsed = parseLanguageToVlir({ languageId, fileName, source });
+    const baseVlir = parsed.ok ? parsed.vlir : lowerVuirToVlir(result.vuir, source);
+    const vlirMod = optimize ? optimizeVlir(baseVlir).module : baseVlir;
+    const vlirSource = parsed.ok ? `Native ${languageId} frontend` : 'VUIR lowering';
+    if (irLayer === 'vlir') {
+      return {
+        text: serializeVlir(vlirMod),
+        ext: 'vlir.json',
+        meta: `VLIR v${vlirMod.vlirVersion} · ${vlirMod.functions.length} fn(s) · ${vlirSource}`,
+      };
+    }
+    const vmirMod = lowerVlirToVmir(vlirMod, vmirArch);
+    return {
+      text: serializeVmir(vmirMod),
+      ext: `vmir-${vmirArch}.json`,
+      meta: `VMIR v${vmirMod.vmirVersion} · ${vmirArch} (${vmirMod.abi}) · ${vmirMod.functions.length} fn(s)`,
+    };
+  }, [activeTab, irLayer, vmirArch, result.vuir, languageId, fileName, source, optimize]);
+
   const matchingHostTool = useMemo(() => {
     const lang = LANGUAGES.find((l) => l.id === languageId);
     const targetBinary = lang?.toolchainBinary ?? (languageId === 'css' ? 'esbuild' : undefined);
@@ -317,7 +350,7 @@ export function WorkbenchView({
       activeTab === 'preview'
         ? webBundle.bundleHtml
         : activeTab === 'vuir'
-        ? serializeVuir(result.vuir)
+        ? irArtifact?.text ?? serializeVuir(result.vuir)
         : activeTab === 'manifest'
         ? JSON.stringify(result.manifest, null, 2)
         : activeTab === 'output' && effectiveOutputSubView === 'diff' && lineDiff
@@ -334,7 +367,11 @@ export function WorkbenchView({
     if (activeTab === 'preview') {
       downloadText('bundle.html', webBundle.bundleHtml, 'text/html');
     } else if (activeTab === 'vuir') {
-      downloadText(`${fileName.replace(/^.*\//, '')}.vuir.json`, serializeVuir(result.vuir), 'application/json');
+      downloadText(
+        `${fileName.replace(/^.*\//, '')}.${irArtifact?.ext ?? 'vuir.json'}`,
+        irArtifact?.text ?? serializeVuir(result.vuir),
+        'application/json'
+      );
     } else if (activeTab === 'manifest') {
       downloadText(`${result.manifest.buildId}.manifest.json`, JSON.stringify(result.manifest, null, 2), 'application/json');
     } else if (activeTab === 'output' && effectiveOutputSubView === 'diff' && lineDiff) {
@@ -836,7 +873,7 @@ export function WorkbenchView({
                     [
                       ['output', 'Output'],
                       ['preview', 'Preview'],
-                      ['vuir', `VUIR (${result.vuir.metadata.nodeCount})`],
+                      ['vuir', `IR (${result.vuir.metadata.nodeCount})`],
                       ['diagnostics', `Diag (${result.diagnostics.length})`],
                       ['graph', 'Graph'],
                       ['manifest', 'Manifest'],
@@ -1120,9 +1157,51 @@ export function WorkbenchView({
                 )}
 
                 {activeTab === 'vuir' && (
-                  <pre className="p-5 text-xs leading-6 font-mono text-[#0F172A] overflow-x-auto whitespace-pre">
-                    {serializeVuir(result.vuir)}
-                  </pre>
+                  <div className="h-full flex flex-col">
+                    <div className="px-4 py-2 bg-[#F8FAFC] border-b border-[#E2E8F0] flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#475569]">
+                      <div className="flex items-center gap-2">
+                        <div
+                          role="tablist"
+                          aria-label="IR layer"
+                          className="inline-flex items-center p-0.5 bg-[#E2E8F0]/70 rounded-md"
+                        >
+                          {(['vuir', 'vlir', 'vmir'] as const).map((layer) => (
+                            <button
+                              key={layer}
+                              type="button"
+                              role="tab"
+                              aria-selected={irLayer === layer}
+                              onClick={() => setIrLayer(layer)}
+                              className={`px-2 py-0.5 rounded text-[11px] font-medium uppercase transition-colors ${
+                                irLayer === layer
+                                  ? 'bg-white text-[#0F172A] shadow-xs'
+                                  : 'text-[#64748B] hover:text-[#0F172A]'
+                              }`}
+                            >
+                              {layer}
+                            </button>
+                          ))}
+                        </div>
+                        {irLayer === 'vmir' && (
+                          <select
+                            aria-label="VMIR target architecture"
+                            value={vmirArch}
+                            onChange={(e) => setVmirArch(e.target.value as VmirArch)}
+                            className="h-6 px-1.5 text-[11px] font-mono bg-white border border-[#CBD5E1] rounded text-[#0F172A]"
+                          >
+                            <option value="x86-64">x86-64 (SysV)</option>
+                            <option value="arm64">ARM64 (AAPCS64)</option>
+                          </select>
+                        )}
+                      </div>
+                      <span className="font-mono text-[#64748B] tabular-nums">
+                        {irArtifact?.meta ?? `VUIR v${result.vuir.vuirVersion}`}
+                      </span>
+                    </div>
+                    <pre className="flex-1 p-5 text-xs leading-6 font-mono text-[#0F172A] overflow-x-auto whitespace-pre">
+                      {irArtifact?.text ?? serializeVuir(result.vuir)}
+                    </pre>
+                  </div>
                 )}
 
                 {activeTab === 'diagnostics' && (

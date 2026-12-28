@@ -58,6 +58,9 @@ export interface WasmCompileResult {
 const WASM_MAGIC = [0x00, 0x61, 0x73, 0x6d];
 const WASM_VERSION = [0x01, 0x00, 0x00, 0x00];
 const VALTYPE_I32 = 0x7f;
+const VALTYPE_I64 = 0x7e;
+const VALTYPE_F32 = 0x7d;
+const VALTYPE_F64 = 0x7c;
 const FUNCREF_TYPE = 0x70;
 const FUNC_TYPE = 0x60;
 const EXPORT_FUNC = 0x00;
@@ -74,37 +77,262 @@ const OP_LOCAL_TEE = 0x22;
 const OP_GLOBAL_GET = 0x23;
 const OP_GLOBAL_SET = 0x24;
 const OP_I32_LOAD = 0x28;
+const OP_I64_LOAD = 0x29;
+const OP_F32_LOAD = 0x2a;
+const OP_F64_LOAD = 0x2b;
+const OP_I32_LOAD8_S = 0x2c;
 const OP_I32_LOAD8_U = 0x2d;
+const OP_I32_LOAD16_S = 0x2e;
+const OP_I32_LOAD16_U = 0x2f;
+const OP_I64_LOAD8_S = 0x30;
+const OP_I64_LOAD8_U = 0x31;
+const OP_I64_LOAD16_S = 0x32;
+const OP_I64_LOAD16_U = 0x33;
+const OP_I64_LOAD32_S = 0x34;
+const OP_I64_LOAD32_U = 0x35;
 const OP_I32_STORE = 0x36;
+const OP_I64_STORE = 0x37;
+const OP_F32_STORE = 0x38;
+const OP_F64_STORE = 0x39;
 const OP_I32_STORE8 = 0x3a;
+const OP_I32_STORE16 = 0x3b;
+const OP_I64_STORE8 = 0x3c;
+const OP_I64_STORE16 = 0x3d;
+const OP_I64_STORE32 = 0x3e;
 const OP_MEMORY_SIZE = 0x3f;
 const OP_MEMORY_GROW = 0x40;
 const OP_I32_CONST = 0x41;
+const OP_I64_CONST = 0x42;
+const OP_F32_CONST = 0x43;
+const OP_F64_CONST = 0x44;
 const OP_I32_EQZ = 0x45;
 const OP_I32_EQ = 0x46;
 const OP_I32_NE = 0x47;
 const OP_I32_LT_S = 0x48;
+const OP_I32_LT_U = 0x49;
 const OP_I32_GT_S = 0x4a;
+const OP_I32_GT_U = 0x4b;
 const OP_I32_LE_S = 0x4c;
+const OP_I32_LE_U = 0x4d;
 const OP_I32_GE_S = 0x4e;
+const OP_I32_GE_U = 0x4f;
+const OP_I64_EQZ = 0x50;
+const OP_I64_EQ = 0x51;
+const OP_I64_NE = 0x52;
+const OP_I64_LT_S = 0x53;
+const OP_I64_LT_U = 0x54;
+const OP_I64_GT_S = 0x55;
+const OP_I64_GT_U = 0x56;
+const OP_I64_LE_S = 0x57;
+const OP_I64_LE_U = 0x58;
+const OP_I64_GE_S = 0x59;
+const OP_I64_GE_U = 0x5a;
+const OP_F32_EQ = 0x5b;
+const OP_F32_NE = 0x5c;
+const OP_F32_LT = 0x5d;
+const OP_F32_GT = 0x5e;
+const OP_F32_LE = 0x5f;
+const OP_F32_GE = 0x60;
+const OP_F64_EQ = 0x61;
+const OP_F64_NE = 0x62;
+const OP_F64_LT = 0x63;
+const OP_F64_GT = 0x64;
+const OP_F64_LE = 0x65;
+const OP_F64_GE = 0x66;
+const OP_I32_CLZ = 0x67;
+const OP_I32_CTZ = 0x68;
+const OP_I32_POPCNT = 0x69;
 const OP_I32_ADD = 0x6a;
 const OP_I32_SUB = 0x6b;
 const OP_I32_MUL = 0x6c;
 const OP_I32_DIV_S = 0x6d;
+const OP_I32_DIV_U = 0x6e;
 const OP_I32_REM_S = 0x6f;
+const OP_I32_REM_U = 0x70;
 const OP_I32_AND = 0x71;
 const OP_I32_OR = 0x72;
 const OP_I32_XOR = 0x73;
 const OP_I32_SHL = 0x74;
 const OP_I32_SHR_S = 0x75;
+const OP_I32_SHR_U = 0x76;
+const OP_I32_ROTL = 0x77;
+const OP_I32_ROTR = 0x78;
+const OP_I64_CLZ = 0x79;
+const OP_I64_CTZ = 0x7a;
+const OP_I64_POPCNT = 0x7b;
+const OP_I64_ADD = 0x7c;
+const OP_I64_SUB = 0x7d;
+const OP_I64_MUL = 0x7e;
+const OP_I64_DIV_S = 0x7f;
+const OP_I64_DIV_U = 0x80;
+const OP_I64_REM_S = 0x81;
+const OP_I64_REM_U = 0x82;
+const OP_I64_AND = 0x83;
+const OP_I64_OR = 0x84;
+const OP_I64_XOR = 0x85;
+const OP_I64_SHL = 0x86;
+const OP_I64_SHR_S = 0x87;
+const OP_I64_SHR_U = 0x88;
+const OP_I64_ROTL = 0x89;
+const OP_I64_ROTR = 0x8a;
+
+function ctz32(x: number): number {
+  let u = x >>> 0;
+  if (u === 0) return 32;
+  let n = 0;
+  while ((u & 1) === 0) {
+    u >>>= 1;
+    n++;
+  }
+  return n;
+}
+
+function popcnt32(x: number): number {
+  let u = x >>> 0;
+  let n = 0;
+  while (u !== 0) {
+    u &= u - 1;
+    n++;
+  }
+  return n;
+}
+
+function clz64(x: bigint): bigint {
+  let u = BigInt.asUintN(64, x);
+  if (u === 0n) return 64n;
+  const hi = Number((u >> 32n) & 0xffffffffn) >>> 0;
+  if (hi !== 0) return BigInt(Math.clz32(hi));
+  const lo = Number(u & 0xffffffffn) >>> 0;
+  return BigInt(32 + Math.clz32(lo));
+}
+
+function ctz64(x: bigint): bigint {
+  const u = BigInt.asUintN(64, x);
+  if (u === 0n) return 64n;
+  const lo = Number(u & 0xffffffffn) >>> 0;
+  if (lo !== 0) return BigInt(ctz32(lo));
+  const hi = Number((u >> 32n) & 0xffffffffn) >>> 0;
+  return BigInt(32 + ctz32(hi));
+}
+
+function popcnt64(x: bigint): bigint {
+  const u = BigInt.asUintN(64, x);
+  const lo = Number(u & 0xffffffffn) >>> 0;
+  const hi = Number((u >> 32n) & 0xffffffffn) >>> 0;
+  return BigInt(popcnt32(lo) + popcnt32(hi));
+}
+const OP_F32_ABS = 0x8b;
+const OP_F32_NEG = 0x8c;
+const OP_F32_SQRT = 0x91;
+const OP_F32_ADD = 0x92;
+const OP_F32_SUB = 0x93;
+const OP_F32_MUL = 0x94;
+const OP_F32_DIV = 0x95;
+const OP_F64_ABS = 0x99;
+const OP_F64_NEG = 0x9a;
+const OP_F64_SQRT = 0x9f;
+const OP_F64_ADD = 0xa0;
+const OP_F64_SUB = 0xa1;
+const OP_F64_MUL = 0xa2;
+const OP_F64_DIV = 0xa3;
+const OP_I32_WRAP_I64 = 0xa7;
+const OP_I32_TRUNC_F32_S = 0xa8;
+const OP_I32_TRUNC_F64_S = 0xaa;
+const OP_I64_EXTEND_I32_S = 0xac;
+const OP_I64_EXTEND_I32_U = 0xad;
+const OP_F32_CONVERT_I32_S = 0xb2;
+const OP_F32_DEMOTE_F64 = 0xb6;
+const OP_F64_CONVERT_I32_S = 0xb7;
+const OP_F64_PROMOTE_F32 = 0xbb;
 const OP_DROP = 0x1a;
 const OP_SELECT = 0x1b;
 const OP_RETURN = 0x0f;
 const OP_CALL = 0x10;
 const OP_CALL_INDIRECT = 0x11;
+const OP_PREFIX_MISC = 0xfc;
+const OP_MISC_MEMORY_INIT = 0x08;
+const OP_MISC_DATA_DROP = 0x09;
+const OP_MISC_MEMORY_COPY = 0x0a;
+const OP_MISC_MEMORY_FILL = 0x0b;
 const OP_END = 0x0b;
 const BLOCKTYPE_EMPTY = 0x40;
 const WASM_PAGE_BYTES = 65536;
+
+function encodeF32Le(value: number): number[] {
+  const buf = new ArrayBuffer(4);
+  new DataView(buf).setFloat32(0, value, true);
+  return Array.from(new Uint8Array(buf));
+}
+
+function readF32Le(bytes: Uint8Array, pos: number): number {
+  const view = new DataView(bytes.buffer, bytes.byteOffset + pos, 4);
+  return view.getFloat32(0, true);
+}
+
+function encodeF64Le(value: number): number[] {
+  const buf = new ArrayBuffer(8);
+  new DataView(buf).setFloat64(0, value, true);
+  return Array.from(new Uint8Array(buf));
+}
+
+function readF64Le(bytes: Uint8Array, pos: number): number {
+  const view = new DataView(bytes.buffer, bytes.byteOffset + pos, 8);
+  return view.getFloat64(0, true);
+}
+
+const I64_MIN = -(1n << 63n);
+
+function asNum(v: number | bigint): number {
+  return typeof v === 'bigint' ? Number(v) : v;
+}
+
+function asI64(v: number | bigint): bigint {
+  return typeof v === 'bigint' ? BigInt.asIntN(64, v) : BigInt.asIntN(64, BigInt(Math.trunc(v)));
+}
+
+function coerceWasmVal(valType: number, value: number | bigint): number | bigint {
+  if (valType === VALTYPE_I64) return asI64(value);
+  if (valType === VALTYPE_F64) return asNum(value);
+  if (valType === VALTYPE_F32) return Math.fround(asNum(value));
+  return (typeof value === 'bigint' ? Number(BigInt.asIntN(32, value)) : value) | 0;
+}
+
+function encodeSignedLeb128_64(value: bigint): number[] {
+  let n = BigInt.asIntN(64, value);
+  const out: number[] = [];
+  let more = true;
+  while (more) {
+    const byte = Number(n & 0x7fn);
+    n >>= 7n;
+    const signBit = (byte & 0x40) !== 0;
+    if ((n === 0n && !signBit) || (n === -1n && signBit)) {
+      more = false;
+      out.push(byte);
+    } else {
+      out.push(byte | 0x80);
+    }
+  }
+  return out;
+}
+
+function readSleb128_64(bytes: Uint8Array, start: number): { value: bigint; next: number } | null {
+  let result = 0n;
+  let shift = 0n;
+  let pos = start;
+  let byte = 0;
+  while (pos < bytes.length && shift < 70n) {
+    byte = bytes[pos++];
+    result |= BigInt(byte & 0x7f) << shift;
+    shift += 7n;
+    if ((byte & 0x80) === 0) {
+      if (shift < 64n && (byte & 0x40) !== 0) {
+        result |= -1n << shift;
+      }
+      return { value: BigInt.asIntN(64, result), next: pos };
+    }
+  }
+  return null;
+}
 
 const SECTION_NAMES: Record<number, string> = {
   0: 'custom',
@@ -726,10 +954,11 @@ interface DecodedFuncBody {
 interface DecodedGlobal {
   valType: number;
   mutable: boolean;
-  initValue: number;
+  initValue: number | bigint;
 }
 
 interface DecodedDataSegment {
+  mode: 'active' | 'passive';
   offset: number;
   bytes: Uint8Array;
 }
@@ -763,6 +992,7 @@ interface DecodedWasmModule {
   globals: DecodedGlobal[];
   exports: WasmExportInfo[];
   elements: DecodedElementSegment[];
+  dataCount?: number;
   bodies: DecodedFuncBody[];
   dataSegments: DecodedDataSegment[];
 }
@@ -782,9 +1012,12 @@ function decodeWasmModuleInternal(bytes: Uint8Array): { module?: DecodedWasmModu
   const globals: DecodedGlobal[] = [];
   const exports: WasmExportInfo[] = [];
   const elements: DecodedElementSegment[] = [];
+  let dataCount: number | undefined;
   const bodies: DecodedFuncBody[] = [];
   const dataSegments: DecodedDataSegment[] = [];
 
+  // W3C WebAssembly 2.0 section order places DataCount (12) between Element (9) and Code (10)
+  const sectionOrder = (id: number) => (id === 12 ? 9.5 : id);
   let lastOrder = 0;
   let pos = 8;
   while (pos < bytes.length) {
@@ -795,8 +1028,9 @@ function decodeWasmModuleInternal(bytes: Uint8Array): { module?: DecodedWasmModu
     const end = pos + sizeInfo.value;
     if (end > bytes.length) return { error: `Truncated section ${id} at offset ${pos}.` };
     if (id !== 0) {
-      if (id <= lastOrder) return { error: `Out-of-order or duplicate section id ${id}.` };
-      lastOrder = id;
+      const ord = sectionOrder(id);
+      if (ord <= lastOrder) return { error: `Out-of-order or duplicate section id ${id}.` };
+      lastOrder = ord;
     }
 
     if (id === 1) {
@@ -915,12 +1149,31 @@ function decodeWasmModuleInternal(bytes: Uint8Array): { module?: DecodedWasmModu
       for (let i = 0; i < count.value; i++) {
         const valType = bytes[p++];
         const mutable = bytes[p++] === 1;
-        if (bytes[p++] !== OP_I32_CONST) return { error: `Global ${i}: only i32.const init supported.` };
-        const init = readSleb128_32(bytes, p);
-        if (!init) return { error: `Global ${i}: malformed init constant.` };
-        p = init.next;
+        const initOp = bytes[p++];
+        let initValue: number | bigint = 0;
+        if (initOp === OP_I32_CONST) {
+          const init = readSleb128_32(bytes, p);
+          if (!init) return { error: `Global ${i}: malformed init constant.` };
+          initValue = init.value;
+          p = init.next;
+        } else if (initOp === OP_I64_CONST) {
+          const init = readSleb128_64(bytes, p);
+          if (!init) return { error: `Global ${i}: malformed i64.const init constant.` };
+          initValue = init.value;
+          p = init.next;
+        } else if (initOp === OP_F32_CONST) {
+          if (p + 4 > end) return { error: `Global ${i}: truncated f32.const init constant.` };
+          initValue = readF32Le(bytes, p);
+          p += 4;
+        } else if (initOp === OP_F64_CONST) {
+          if (p + 8 > end) return { error: `Global ${i}: truncated f64.const init constant.` };
+          initValue = readF64Le(bytes, p);
+          p += 8;
+        } else {
+          return { error: `Global ${i}: only i32.const/i64.const/f32.const/f64.const init supported.` };
+        }
         if (bytes[p++] !== OP_END) return { error: `Global ${i}: missing END after init expr.` };
-        globals.push({ valType, mutable, initValue: init.value });
+        globals.push({ valType, mutable, initValue });
       }
       if (p !== end) return { error: 'Trailing bytes in global section.' };
     } else if (id === 7) {
@@ -995,30 +1248,44 @@ function decodeWasmModuleInternal(bytes: Uint8Array): { module?: DecodedWasmModu
         p = bEnd;
       }
       if (p !== end) return { error: 'Trailing bytes in code section.' };
+    } else if (id === 12) {
+      const count = readUleb128(bytes, pos);
+      if (!count || count.next !== end) return { error: 'Malformed data-count section.' };
+      dataCount = count.value;
     } else if (id === 11) {
       const count = readUleb128(bytes, pos);
       if (!count) return { error: 'Malformed data section count.' };
       let p = count.next;
       for (let i = 0; i < count.value; i++) {
+        if (p >= end) return { error: `Data segment ${i}: truncated mode.` };
         const mode = bytes[p++];
-        if (mode !== 0) return { error: `Data segment ${i}: only active memory 0 supported.` };
-        if (bytes[p++] !== OP_I32_CONST) return { error: `Data segment ${i}: only i32.const offset supported.` };
-        const off = readSleb128_32(bytes, p);
-        if (!off) return { error: `Data segment ${i}: malformed offset.` };
-        p = off.next;
-        if (bytes[p++] !== OP_END) return { error: `Data segment ${i}: missing END after offset expr.` };
-        const len = readUleb128(bytes, p);
-        if (!len || p + len.value > end) return { error: `Data segment ${i}: truncated payload.` };
-        p = len.next;
-        dataSegments.push({ offset: off.value, bytes: bytes.subarray(p, p + len.value) });
-        p += len.value;
+        if (mode === 0) {
+          if (bytes[p++] !== OP_I32_CONST) return { error: `Data segment ${i}: only i32.const offset supported.` };
+          const off = readSleb128_32(bytes, p);
+          if (!off) return { error: `Data segment ${i}: malformed offset.` };
+          p = off.next;
+          if (bytes[p++] !== OP_END) return { error: `Data segment ${i}: missing END after offset expr.` };
+          const len = readUleb128(bytes, p);
+          if (!len || len.next + len.value > end) return { error: `Data segment ${i}: truncated payload.` };
+          p = len.next;
+          dataSegments.push({ mode: 'active', offset: off.value, bytes: bytes.subarray(p, p + len.value) });
+          p += len.value;
+        } else if (mode === 1) {
+          const len = readUleb128(bytes, p);
+          if (!len || len.next + len.value > end) return { error: `Data segment ${i}: truncated passive payload.` };
+          p = len.next;
+          dataSegments.push({ mode: 'passive', offset: 0, bytes: bytes.subarray(p, p + len.value) });
+          p += len.value;
+        } else {
+          return { error: `Data segment ${i}: unsupported mode ${mode} (expected active 0 or passive 1).` };
+        }
       }
       if (p !== end) return { error: 'Trailing bytes in data section.' };
     }
     pos = end;
   }
 
-  return { module: { types, imports, importedFuncCount, funcTypeIndices, tables, memories, globals, exports, elements, bodies, dataSegments } };
+  return { module: { types, imports, importedFuncCount, funcTypeIndices, tables, memories, globals, exports, elements, dataCount, bodies, dataSegments } };
 }
 
 export interface WasmValidationReport {
@@ -1033,7 +1300,14 @@ export interface WasmValidationReport {
   globalCount: number;
 }
 
-type WasmStackType = 'i32' | 'unknown';
+type WasmStackType = 'i32' | 'i64' | 'f32' | 'f64' | 'unknown';
+
+function stackTypeOf(vt: number): WasmStackType {
+  if (vt === VALTYPE_F64) return 'f64';
+  if (vt === VALTYPE_F32) return 'f32';
+  if (vt === VALTYPE_I64) return 'i64';
+  return 'i32';
+}
 
 interface ValidatorCtrlFrame {
   kind: 'block' | 'loop' | 'if' | 'func';
@@ -1070,6 +1344,9 @@ export function validateWasmInternal(bytes: Uint8Array): WasmValidationReport {
 
   if (mod.funcTypeIndices.length !== mod.bodies.length) {
     errors.push(`Function section count (${mod.funcTypeIndices.length}) does not match code section count (${mod.bodies.length}).`);
+  }
+  if (mod.dataCount !== undefined && mod.dataCount !== mod.dataSegments.length) {
+    errors.push(`DataCount section (${mod.dataCount}) does not match data section count (${mod.dataSegments.length}).`);
   }
 
   const funcImports = mod.imports.filter((imp) => imp.kind === 'function');
@@ -1127,8 +1404,9 @@ export function validateWasmInternal(bytes: Uint8Array): WasmValidationReport {
       continue;
     }
     const body = mod.bodies[fi];
-    const totalLocals = sig.params.length + body.locals.length;
-    const fnResultTypes: WasmStackType[] = sig.results.map(() => 'i32');
+    const localTypes: number[] = [...sig.params, ...body.locals];
+    const totalLocals = localTypes.length;
+    const fnResultTypes: WasmStackType[] = sig.results.map(stackTypeOf);
     const stack: WasmStackType[] = [];
     const ctrlStack: ValidatorCtrlFrame[] = [{
       kind: 'func',
@@ -1169,6 +1447,9 @@ export function validateWasmInternal(bytes: Uint8Array): WasmValidationReport {
     const parseBlockResults = (bt: number): WasmStackType[] | null => {
       if (bt === BLOCKTYPE_EMPTY) return [];
       if (bt === VALTYPE_I32) return ['i32'];
+      if (bt === VALTYPE_I64) return ['i64'];
+      if (bt === VALTYPE_F32) return ['f32'];
+      if (bt === VALTYPE_F64) return ['f64'];
       errors.push(`Function ${fi}: unsupported block type 0x${bt.toString(16)}.`);
       return null;
     };
@@ -1271,7 +1552,7 @@ export function validateWasmInternal(bytes: Uint8Array): WasmValidationReport {
           break;
         }
         p = idx.next;
-        stack.push('i32');
+        stack.push(stackTypeOf(localTypes[idx.value]));
       } else if (op === OP_LOCAL_SET) {
         const idx = readUleb128(body.code, p);
         if (!idx || idx.value >= totalLocals) {
@@ -1280,7 +1561,7 @@ export function validateWasmInternal(bytes: Uint8Array): WasmValidationReport {
           break;
         }
         p = idx.next;
-        if (popOne('i32', 'local.set') === null) { failed = true; break; }
+        if (popOne(stackTypeOf(localTypes[idx.value]), 'local.set') === null) { failed = true; break; }
       } else if (op === OP_LOCAL_TEE) {
         const idx = readUleb128(body.code, p);
         if (!idx || idx.value >= totalLocals) {
@@ -1289,8 +1570,9 @@ export function validateWasmInternal(bytes: Uint8Array): WasmValidationReport {
           break;
         }
         p = idx.next;
-        if (popOne('i32', 'local.tee') === null) { failed = true; break; }
-        stack.push('i32');
+        const lt = stackTypeOf(localTypes[idx.value]);
+        if (popOne(lt, 'local.tee') === null) { failed = true; break; }
+        stack.push(lt);
       } else if (op === OP_GLOBAL_GET || op === OP_GLOBAL_SET) {
         const idx = readUleb128(body.code, p);
         if (!idx || idx.value >= mod.globals.length) {
@@ -1304,13 +1586,14 @@ export function validateWasmInternal(bytes: Uint8Array): WasmValidationReport {
           break;
         }
         p = idx.next;
+        const gt = stackTypeOf(mod.globals[idx.value].valType);
         if (op === OP_GLOBAL_GET) {
-          stack.push('i32');
-        } else if (popOne('i32', 'global.set') === null) {
+          stack.push(gt);
+        } else if (popOne(gt, 'global.set') === null) {
           failed = true;
           break;
         }
-      } else if (op === OP_I32_LOAD || op === OP_I32_LOAD8_U || op === OP_I32_STORE || op === OP_I32_STORE8) {
+      } else if (op >= OP_I32_LOAD && op <= OP_I64_STORE32) {
         if (mod.memories.length === 0) {
           errors.push(`Function ${fi}: memory instruction used with no declared memory.`);
           failed = true;
@@ -1322,9 +1605,34 @@ export function validateWasmInternal(bytes: Uint8Array): WasmValidationReport {
         const offset = readUleb128(body.code, p);
         if (!offset) { errors.push(`Function ${fi}: malformed memarg offset.`); failed = true; break; }
         p = offset.next;
-        if (op === OP_I32_LOAD || op === OP_I32_LOAD8_U) {
+        if (
+          op === OP_I32_LOAD || op === OP_I32_LOAD8_S || op === OP_I32_LOAD8_U ||
+          op === OP_I32_LOAD16_S || op === OP_I32_LOAD16_U
+        ) {
           if (popOne('i32', 'load address') === null) { failed = true; break; }
           stack.push('i32');
+        } else if (
+          op === OP_I64_LOAD || op === OP_I64_LOAD8_S || op === OP_I64_LOAD8_U ||
+          op === OP_I64_LOAD16_S || op === OP_I64_LOAD16_U ||
+          op === OP_I64_LOAD32_S || op === OP_I64_LOAD32_U
+        ) {
+          if (popOne('i32', 'i64 load address') === null) { failed = true; break; }
+          stack.push('i64');
+        } else if (op === OP_I64_STORE || op === OP_I64_STORE8 || op === OP_I64_STORE16 || op === OP_I64_STORE32) {
+          if (popOne('i64', 'i64 store value') === null) { failed = true; break; }
+          if (popOne('i32', 'i64 store address') === null) { failed = true; break; }
+        } else if (op === OP_F32_LOAD) {
+          if (popOne('i32', 'f32.load address') === null) { failed = true; break; }
+          stack.push('f32');
+        } else if (op === OP_F32_STORE) {
+          if (popOne('f32', 'f32.store value') === null) { failed = true; break; }
+          if (popOne('i32', 'f32.store address') === null) { failed = true; break; }
+        } else if (op === OP_F64_LOAD) {
+          if (popOne('i32', 'f64.load address') === null) { failed = true; break; }
+          stack.push('f64');
+        } else if (op === OP_F64_STORE) {
+          if (popOne('f64', 'f64.store value') === null) { failed = true; break; }
+          if (popOne('i32', 'f64.store address') === null) { failed = true; break; }
         } else {
           if (popOne('i32', 'store value') === null) { failed = true; break; }
           if (popOne('i32', 'store address') === null) { failed = true; break; }
@@ -1349,6 +1657,85 @@ export function validateWasmInternal(bytes: Uint8Array): WasmValidationReport {
         }
         p = imm.next;
         stack.push('i32');
+      } else if (op === OP_I64_CONST) {
+        const imm = readSleb128_64(body.code, p);
+        if (!imm) {
+          errors.push(`Function ${fi}: malformed i64.const immediate.`);
+          failed = true;
+          break;
+        }
+        p = imm.next;
+        stack.push('i64');
+      } else if (op === OP_I64_EQZ) {
+        if (popOne('i64', 'i64.eqz') === null) { failed = true; break; }
+        stack.push('i32');
+      } else if (op === OP_I64_CLZ || op === OP_I64_CTZ || op === OP_I64_POPCNT) {
+        if (popOne('i64', 'i64 unary') === null) { failed = true; break; }
+        stack.push('i64');
+      } else if (op >= OP_I64_ADD && op <= OP_I64_ROTR) {
+        if (popOne('i64', 'i64 binary rhs') === null || popOne('i64', 'i64 binary lhs') === null) { failed = true; break; }
+        stack.push('i64');
+      } else if (op >= OP_I64_EQ && op <= OP_I64_GE_U) {
+        if (popOne('i64', 'i64 cmp rhs') === null || popOne('i64', 'i64 cmp lhs') === null) { failed = true; break; }
+        stack.push('i32');
+      } else if (op === OP_I32_WRAP_I64) {
+        if (popOne('i64', 'i32.wrap_i64') === null) { failed = true; break; }
+        stack.push('i32');
+      } else if (op === OP_I64_EXTEND_I32_S || op === OP_I64_EXTEND_I32_U) {
+        if (popOne('i32', 'i64.extend_i32') === null) { failed = true; break; }
+        stack.push('i64');
+      } else if (op === OP_F32_CONST) {
+        if (p + 4 > body.code.length) {
+          errors.push(`Function ${fi}: truncated f32.const immediate.`);
+          failed = true;
+          break;
+        }
+        p += 4;
+        stack.push('f32');
+      } else if (op === OP_F64_CONST) {
+        if (p + 8 > body.code.length) {
+          errors.push(`Function ${fi}: truncated f64.const immediate.`);
+          failed = true;
+          break;
+        }
+        p += 8;
+        stack.push('f64');
+      } else if (op === OP_F32_ABS || op === OP_F32_NEG || op === OP_F32_SQRT) {
+        if (popOne('f32', 'f32 unary') === null) { failed = true; break; }
+        stack.push('f32');
+      } else if (op === OP_F32_ADD || op === OP_F32_SUB || op === OP_F32_MUL || op === OP_F32_DIV) {
+        if (popOne('f32', 'f32 binary rhs') === null || popOne('f32', 'f32 binary lhs') === null) { failed = true; break; }
+        stack.push('f32');
+      } else if (op === OP_F32_EQ || op === OP_F32_NE || op === OP_F32_LT || op === OP_F32_GT || op === OP_F32_LE || op === OP_F32_GE) {
+        if (popOne('f32', 'f32 cmp rhs') === null || popOne('f32', 'f32 cmp lhs') === null) { failed = true; break; }
+        stack.push('i32');
+      } else if (op === OP_F32_CONVERT_I32_S) {
+        if (popOne('i32', 'f32.convert_i32_s') === null) { failed = true; break; }
+        stack.push('f32');
+      } else if (op === OP_I32_TRUNC_F32_S) {
+        if (popOne('f32', 'i32.trunc_f32_s') === null) { failed = true; break; }
+        stack.push('i32');
+      } else if (op === OP_F32_DEMOTE_F64) {
+        if (popOne('f64', 'f32.demote_f64') === null) { failed = true; break; }
+        stack.push('f32');
+      } else if (op === OP_F64_PROMOTE_F32) {
+        if (popOne('f32', 'f64.promote_f32') === null) { failed = true; break; }
+        stack.push('f64');
+      } else if (op === OP_F64_ABS || op === OP_F64_NEG || op === OP_F64_SQRT) {
+        if (popOne('f64', 'f64 unary') === null) { failed = true; break; }
+        stack.push('f64');
+      } else if (op === OP_F64_ADD || op === OP_F64_SUB || op === OP_F64_MUL || op === OP_F64_DIV) {
+        if (popOne('f64', 'f64 binary rhs') === null || popOne('f64', 'f64 binary lhs') === null) { failed = true; break; }
+        stack.push('f64');
+      } else if (op === OP_F64_EQ || op === OP_F64_NE || op === OP_F64_LT || op === OP_F64_GT || op === OP_F64_LE || op === OP_F64_GE) {
+        if (popOne('f64', 'f64 cmp rhs') === null || popOne('f64', 'f64 cmp lhs') === null) { failed = true; break; }
+        stack.push('i32');
+      } else if (op === OP_F64_CONVERT_I32_S) {
+        if (popOne('i32', 'f64.convert_i32_s') === null) { failed = true; break; }
+        stack.push('f64');
+      } else if (op === OP_I32_TRUNC_F64_S) {
+        if (popOne('f64', 'i32.trunc_f64_s') === null) { failed = true; break; }
+        stack.push('i32');
       } else if (op === OP_CALL) {
         const idx = readUleb128(body.code, p);
         if (!idx || idx.value >= totalFunctions) {
@@ -1359,8 +1746,8 @@ export function validateWasmInternal(bytes: Uint8Array): WasmValidationReport {
         p = idx.next;
         const calleeSig = getFuncSig(idx.value);
         if (!calleeSig) { errors.push(`Function ${fi}: missing signature for call target ${idx.value}.`); failed = true; break; }
-        if (!popTypes(calleeSig.params.map(() => 'i32'), `call ${idx.value}`)) { failed = true; break; }
-        pushTypes(calleeSig.results.map(() => 'i32'));
+        if (!popTypes(calleeSig.params.map(stackTypeOf), `call ${idx.value}`)) { failed = true; break; }
+        pushTypes(calleeSig.results.map(stackTypeOf));
       } else if (op === OP_CALL_INDIRECT) {
         const typeIdx = readUleb128(body.code, p);
         if (!typeIdx || !mod.types[typeIdx.value]) {
@@ -1378,17 +1765,17 @@ export function validateWasmInternal(bytes: Uint8Array): WasmValidationReport {
         p = tableIdx.next;
         const calleeSig = mod.types[typeIdx.value];
         if (popOne('i32', 'call_indirect index') === null) { failed = true; break; }
-        if (!popTypes(calleeSig.params.map(() => 'i32'), `call_indirect type ${typeIdx.value}`)) { failed = true; break; }
-        pushTypes(calleeSig.results.map(() => 'i32'));
+        if (!popTypes(calleeSig.params.map(stackTypeOf), `call_indirect type ${typeIdx.value}`)) { failed = true; break; }
+        pushTypes(calleeSig.results.map(stackTypeOf));
       } else if (op === OP_I32_EQZ) {
         if (popOne('i32', 'i32.eqz') === null) { failed = true; break; }
         stack.push('i32');
+      } else if (op === OP_I32_CLZ || op === OP_I32_CTZ || op === OP_I32_POPCNT) {
+        if (popOne('i32', 'i32 unary') === null) { failed = true; break; }
+        stack.push('i32');
       } else if (
-        op === OP_I32_ADD || op === OP_I32_SUB || op === OP_I32_MUL ||
-        op === OP_I32_DIV_S || op === OP_I32_REM_S || op === OP_I32_AND || op === OP_I32_OR ||
-        op === OP_I32_XOR || op === OP_I32_SHL || op === OP_I32_SHR_S ||
-        op === OP_I32_EQ || op === OP_I32_NE || op === OP_I32_LT_S ||
-        op === OP_I32_GT_S || op === OP_I32_LE_S || op === OP_I32_GE_S
+        (op >= OP_I32_ADD && op <= OP_I32_ROTR) ||
+        (op >= OP_I32_EQ && op <= OP_I32_GE_U)
       ) {
         if (popOne('i32', 'i32 binary rhs') === null) { failed = true; break; }
         if (popOne('i32', 'i32 binary lhs') === null) { failed = true; break; }
@@ -1406,6 +1793,59 @@ export function validateWasmInternal(bytes: Uint8Array): WasmValidationReport {
           break;
         }
         stack.push(t1 === 'unknown' ? t2 : t1);
+      } else if (op === OP_PREFIX_MISC) {
+        const sub = readUleb128(body.code, p);
+        if (!sub) { errors.push(`Function ${fi}: malformed 0xfc sub-opcode.`); failed = true; break; }
+        p = sub.next;
+        if (sub.value === OP_MISC_MEMORY_INIT) {
+          const dataIdx = readUleb128(body.code, p);
+          if (!dataIdx) { errors.push(`Function ${fi}: malformed data index in memory.init.`); failed = true; break; }
+          p = dataIdx.next;
+          const memIdx = body.code[p++];
+          if (mod.dataCount === undefined) {
+            errors.push(`Function ${fi}: memory.init requires a data-count section.`); failed = true; break;
+          }
+          if (dataIdx.value >= mod.dataCount) {
+            errors.push(`Function ${fi}: memory.init data index ${dataIdx.value} out of bounds (data count ${mod.dataCount}).`); failed = true; break;
+          }
+          if (mod.memories.length === 0 || memIdx !== 0) {
+            errors.push(`Function ${fi}: memory.init references invalid memory index ${memIdx}.`); failed = true; break;
+          }
+          if (popOne('i32', 'memory.init len') === null || popOne('i32', 'memory.init src') === null || popOne('i32', 'memory.init dst') === null) {
+            failed = true; break;
+          }
+        } else if (sub.value === OP_MISC_DATA_DROP) {
+          const dataIdx = readUleb128(body.code, p);
+          if (!dataIdx) { errors.push(`Function ${fi}: malformed data index in data.drop.`); failed = true; break; }
+          p = dataIdx.next;
+          if (mod.dataCount === undefined) {
+            errors.push(`Function ${fi}: data.drop requires a data-count section.`); failed = true; break;
+          }
+          if (dataIdx.value >= mod.dataCount) {
+            errors.push(`Function ${fi}: data.drop data index ${dataIdx.value} out of bounds (data count ${mod.dataCount}).`); failed = true; break;
+          }
+        } else if (sub.value === OP_MISC_MEMORY_COPY) {
+          const dstMem = body.code[p++];
+          const srcMem = body.code[p++];
+          if (mod.memories.length === 0 || dstMem !== 0 || srcMem !== 0) {
+            errors.push(`Function ${fi}: memory.copy references invalid memory index.`); failed = true; break;
+          }
+          if (popOne('i32', 'memory.copy len') === null || popOne('i32', 'memory.copy src') === null || popOne('i32', 'memory.copy dst') === null) {
+            failed = true; break;
+          }
+        } else if (sub.value === OP_MISC_MEMORY_FILL) {
+          const memIdx = body.code[p++];
+          if (mod.memories.length === 0 || memIdx !== 0) {
+            errors.push(`Function ${fi}: memory.fill references invalid memory index ${memIdx}.`); failed = true; break;
+          }
+          if (popOne('i32', 'memory.fill len') === null || popOne('i32', 'memory.fill val') === null || popOne('i32', 'memory.fill dst') === null) {
+            failed = true; break;
+          }
+        } else {
+          errors.push(`Function ${fi}: unsupported 0xfc sub-opcode 0x${sub.value.toString(16)} in internal validator.`);
+          failed = true;
+          break;
+        }
       } else {
         errors.push(`Function ${fi}: unsupported or invalid opcode 0x${op.toString(16)} in internal validator.`);
         failed = true;
@@ -1434,6 +1874,7 @@ export interface WasmExecResult {
   ok: boolean;
   engine: 'valdevra-internal-wasm-interpreter';
   value?: number;
+  valueI64?: bigint;
   steps: number;
   memoryBytes?: number;
   stdout?: string;
@@ -1485,7 +1926,15 @@ function buildControlMap(code: Uint8Array): Map<number, ControlFrame> {
       const imm = readSleb128_32(code, p);
       if (!imm) break;
       p = imm.next;
-    } else if (op === OP_I32_LOAD || op === OP_I32_LOAD8_U || op === OP_I32_STORE || op === OP_I32_STORE8) {
+    } else if (op === OP_I64_CONST) {
+      const imm = readSleb128_64(code, p);
+      if (!imm) break;
+      p = imm.next;
+    } else if (op === OP_F32_CONST) {
+      p += 4;
+    } else if (op === OP_F64_CONST) {
+      p += 8;
+    } else if (op >= OP_I32_LOAD && op <= OP_I64_STORE32) {
       const a = readUleb128(code, p);
       if (!a) break;
       const o = readUleb128(code, a.next);
@@ -1493,6 +1942,29 @@ function buildControlMap(code: Uint8Array): Map<number, ControlFrame> {
       p = o.next;
     } else if (op === OP_MEMORY_SIZE || op === OP_MEMORY_GROW) {
       p++;
+    } else if (op === OP_CALL_INDIRECT) {
+      const t = readUleb128(code, p);
+      if (!t) break;
+      const tbl = readUleb128(code, t.next);
+      if (!tbl) break;
+      p = tbl.next;
+    } else if (op === OP_PREFIX_MISC) {
+      const sub = readUleb128(code, p);
+      if (!sub) break;
+      p = sub.next;
+      if (sub.value === OP_MISC_MEMORY_INIT) {
+        const d = readUleb128(code, p);
+        if (!d) break;
+        p = d.next + 1; // + memidx
+      } else if (sub.value === OP_MISC_DATA_DROP) {
+        const d = readUleb128(code, p);
+        if (!d) break;
+        p = d.next;
+      } else if (sub.value === OP_MISC_MEMORY_COPY) {
+        p += 2; // dstmem + srcmem
+      } else if (sub.value === OP_MISC_MEMORY_FILL) {
+        p += 1; // memidx
+      }
     }
   }
   return map;
@@ -1507,7 +1979,7 @@ function buildControlMap(code: Uint8Array): Map<number, ControlFrame> {
 export function executeWasmInternal(
   bytes: Uint8Array,
   exportName: string,
-  args: number[] = [],
+  args: Array<number | bigint> = [],
   options?: {
     maxSteps?: number;
     maxCallDepth?: number;
@@ -1539,11 +2011,15 @@ export function executeWasmInternal(
     };
   }
 
-  // Initialize isolated linear memory & data segments
+  // Initialize isolated linear memory & data segments (active copied & dropped; passive retained)
   let memPages = mod.memories[0]?.min ?? 0;
   let memory = new Uint8Array(Math.min(memPages, maxMemoryPages) * WASM_PAGE_BYTES);
   let memView = new DataView(memory.buffer);
+  const runtimeDataSegments: Uint8Array[] = mod.dataSegments.map((seg) =>
+    seg.mode === 'passive' ? seg.bytes.slice() : new Uint8Array(0)
+  );
   for (const seg of mod.dataSegments) {
+    if (seg.mode !== 'active') continue;
     if (seg.offset < 0 || seg.offset + seg.bytes.length > memory.length) {
       return {
         ok: false,
@@ -1572,7 +2048,7 @@ export function executeWasmInternal(
     }
   }
 
-  const globals = mod.globals.map((g) => g.initValue | 0);
+  const globals: Array<number | bigint> = mod.globals.map((g) => coerceWasmVal(g.valType, g.initValue));
   const ctrlMaps = mod.bodies.map((b) => buildControlMap(b.code));
   const funcImports = mod.imports.filter((imp) => imp.kind === 'function');
   let steps = 0;
@@ -1585,7 +2061,7 @@ export function executeWasmInternal(
     return mod.types[mod.funcTypeIndices[funcIdx - funcImports.length]];
   };
 
-  const invoke = (funcIdx: number, callArgs: number[], depth: number): { ok: true; value?: number } | { ok: false; error: string } => {
+  const invoke = (funcIdx: number, callArgs: Array<number | bigint>, depth: number): { ok: true; value?: number | bigint } | { ok: false; error: string } => {
     if (depth > maxCallDepth) return { ok: false, error: `Call stack depth limit (${maxCallDepth}) exceeded.` };
     if (funcIdx < funcImports.length) {
       const imp = funcImports[funcIdx];
@@ -1593,7 +2069,10 @@ export function executeWasmInternal(
         return { ok: false, error: `Unbound host import "${imp.module}.${imp.name}".` };
       }
       if (imp.name === 'fd_write') {
-        const [fd = 1, iovsPtr = 0, iovsLen = 0, nwrittenPtr = 0] = callArgs;
+        const fd = asNum(callArgs[0] ?? 1);
+        const iovsPtr = asNum(callArgs[1] ?? 0);
+        const iovsLen = asNum(callArgs[2] ?? 0);
+        const nwrittenPtr = asNum(callArgs[3] ?? 0);
         const res = wasiHost.fd_write(fd, memory, iovsPtr >>> 0, iovsLen >>> 0);
         if (res.errno === 0 && (nwrittenPtr >>> 0) + 4 <= memory.length) {
           memView.setUint32(nwrittenPtr >>> 0, res.nwritten >>> 0, true);
@@ -1601,7 +2080,7 @@ export function executeWasmInternal(
         return { ok: true, value: res.errno };
       }
       if (imp.name === 'proc_exit') {
-        wasiHost.proc_exit(callArgs[0] ?? 0);
+        wasiHost.proc_exit(asNum(callArgs[0] ?? 0));
         haltedByExit = true;
         return { ok: true };
       }
@@ -1614,9 +2093,16 @@ export function executeWasmInternal(
     if (callArgs.length !== sig.params.length) {
       return { ok: false, error: `Arity mismatch: expected ${sig.params.length} arg(s), got ${callArgs.length}.` };
     }
-    const locals = new Array<number>(sig.params.length + body.locals.length).fill(0);
-    for (let i = 0; i < callArgs.length; i++) locals[i] = callArgs[i] | 0;
-    const stack: number[] = [];
+    const localTypes = [...sig.params, ...body.locals];
+    const locals: Array<number | bigint> = localTypes.map((vt) => (vt === VALTYPE_I64 ? 0n : 0));
+    for (let i = 0; i < callArgs.length; i++) {
+      locals[i] = coerceWasmVal(localTypes[i], callArgs[i]);
+    }
+    const formatReturn = (v: number | bigint | undefined): number | bigint | undefined => {
+      if (sig.results.length === 0) return undefined;
+      return coerceWasmVal(sig.results[0], v ?? (sig.results[0] === VALTYPE_I64 ? 0n : 0));
+    };
+    const stack: Array<number | bigint> = [];
     const frames: ControlFrame[] = [{ kind: 'func', startPc: 0, elsePc: -1, endPc: body.code.length - 1 }];
     let p = 0;
 
@@ -1651,7 +2137,7 @@ export function executeWasmInternal(
       } else if (op === OP_IF) {
         p++; // blocktype
         const frame = ctrlMap.get(pc)!;
-        const cond = (stack.pop() ?? 0) | 0;
+        const cond = asNum(stack.pop() ?? 0) | 0;
         if (cond !== 0) {
           frames.push(frame);
         } else {
@@ -1668,10 +2154,10 @@ export function executeWasmInternal(
       } else if (op === OP_END) {
         frames.pop();
         if (frames.length === 0) {
-          return { ok: true, value: sig.results.length > 0 ? (stack.pop() ?? 0) | 0 : undefined };
+          return { ok: true, value: formatReturn(stack.pop()) };
         }
       } else if (op === OP_RETURN) {
-        return { ok: true, value: sig.results.length > 0 ? (stack.pop() ?? 0) | 0 : undefined };
+        return { ok: true, value: formatReturn(stack.pop()) };
       } else if (op === OP_BR) {
         const depthImm = readUleb128(body.code, p)!;
         p = depthImm.next;
@@ -1679,64 +2165,204 @@ export function executeWasmInternal(
       } else if (op === OP_BR_IF) {
         const depthImm = readUleb128(body.code, p)!;
         p = depthImm.next;
-        const cond = (stack.pop() ?? 0) | 0;
+        const cond = asNum(stack.pop() ?? 0) | 0;
         if (cond !== 0 && !doBranch(depthImm.value)) return { ok: false, error: 'Invalid branch target.' };
       } else if (op === OP_LOCAL_GET) {
         const idx = readUleb128(body.code, p)!;
         p = idx.next;
-        stack.push(locals[idx.value] | 0);
+        stack.push(coerceWasmVal(localTypes[idx.value], locals[idx.value]));
       } else if (op === OP_LOCAL_SET) {
         const idx = readUleb128(body.code, p)!;
         p = idx.next;
-        locals[idx.value] = (stack.pop() ?? 0) | 0;
+        locals[idx.value] = coerceWasmVal(localTypes[idx.value], stack.pop() ?? 0);
       } else if (op === OP_LOCAL_TEE) {
         const idx = readUleb128(body.code, p)!;
         p = idx.next;
-        locals[idx.value] = (stack[stack.length - 1] ?? 0) | 0;
+        locals[idx.value] = coerceWasmVal(localTypes[idx.value], stack[stack.length - 1] ?? 0);
       } else if (op === OP_GLOBAL_GET) {
         const idx = readUleb128(body.code, p)!;
         p = idx.next;
-        stack.push(globals[idx.value] | 0);
+        stack.push(coerceWasmVal(mod.globals[idx.value].valType, globals[idx.value]));
       } else if (op === OP_GLOBAL_SET) {
         const idx = readUleb128(body.code, p)!;
         p = idx.next;
-        globals[idx.value] = (stack.pop() ?? 0) | 0;
+        globals[idx.value] = coerceWasmVal(mod.globals[idx.value].valType, stack.pop() ?? 0);
       } else if (op === OP_I32_LOAD) {
         const align = readUleb128(body.code, p)!;
         const off = readUleb128(body.code, align.next)!;
         p = off.next;
-        const addr = ((stack.pop() ?? 0) >>> 0) + off.value;
+        const addr = (asNum(stack.pop() ?? 0) >>> 0) + off.value;
         if (addr + 4 > memory.length) return { ok: false, error: 'WebAssembly trap: out-of-bounds memory access (i32.load).' };
         stack.push(memView.getInt32(addr, true));
+      } else if (op === OP_I64_LOAD) {
+        const align = readUleb128(body.code, p)!;
+        const off = readUleb128(body.code, align.next)!;
+        p = off.next;
+        const addr = (asNum(stack.pop() ?? 0) >>> 0) + off.value;
+        if (addr + 8 > memory.length) return { ok: false, error: 'WebAssembly trap: out-of-bounds memory access (i64.load).' };
+        stack.push(memView.getBigInt64(addr, true));
+      } else if (op === OP_F32_LOAD) {
+        const align = readUleb128(body.code, p)!;
+        const off = readUleb128(body.code, align.next)!;
+        p = off.next;
+        const addr = (asNum(stack.pop() ?? 0) >>> 0) + off.value;
+        if (addr + 4 > memory.length) return { ok: false, error: 'WebAssembly trap: out-of-bounds memory access (f32.load).' };
+        stack.push(memView.getFloat32(addr, true));
+      } else if (op === OP_F64_LOAD) {
+        const align = readUleb128(body.code, p)!;
+        const off = readUleb128(body.code, align.next)!;
+        p = off.next;
+        const addr = (asNum(stack.pop() ?? 0) >>> 0) + off.value;
+        if (addr + 8 > memory.length) return { ok: false, error: 'WebAssembly trap: out-of-bounds memory access (f64.load).' };
+        stack.push(memView.getFloat64(addr, true));
+      } else if (op === OP_I32_LOAD8_S) {
+        const align = readUleb128(body.code, p)!;
+        const off = readUleb128(body.code, align.next)!;
+        p = off.next;
+        const addr = (asNum(stack.pop() ?? 0) >>> 0) + off.value;
+        if (addr + 1 > memory.length) return { ok: false, error: 'WebAssembly trap: out-of-bounds memory access (i32.load8_s).' };
+        stack.push(memView.getInt8(addr) | 0);
       } else if (op === OP_I32_LOAD8_U) {
         const align = readUleb128(body.code, p)!;
         const off = readUleb128(body.code, align.next)!;
         p = off.next;
-        const addr = ((stack.pop() ?? 0) >>> 0) + off.value;
+        const addr = (asNum(stack.pop() ?? 0) >>> 0) + off.value;
         if (addr + 1 > memory.length) return { ok: false, error: 'WebAssembly trap: out-of-bounds memory access (i32.load8_u).' };
         stack.push(memory[addr]);
+      } else if (op === OP_I32_LOAD16_S) {
+        const align = readUleb128(body.code, p)!;
+        const off = readUleb128(body.code, align.next)!;
+        p = off.next;
+        const addr = (asNum(stack.pop() ?? 0) >>> 0) + off.value;
+        if (addr + 2 > memory.length) return { ok: false, error: 'WebAssembly trap: out-of-bounds memory access (i32.load16_s).' };
+        stack.push(memView.getInt16(addr, true) | 0);
+      } else if (op === OP_I32_LOAD16_U) {
+        const align = readUleb128(body.code, p)!;
+        const off = readUleb128(body.code, align.next)!;
+        p = off.next;
+        const addr = (asNum(stack.pop() ?? 0) >>> 0) + off.value;
+        if (addr + 2 > memory.length) return { ok: false, error: 'WebAssembly trap: out-of-bounds memory access (i32.load16_u).' };
+        stack.push(memView.getUint16(addr, true));
+      } else if (op === OP_I64_LOAD8_S) {
+        const align = readUleb128(body.code, p)!;
+        const off = readUleb128(body.code, align.next)!;
+        p = off.next;
+        const addr = (asNum(stack.pop() ?? 0) >>> 0) + off.value;
+        if (addr + 1 > memory.length) return { ok: false, error: 'WebAssembly trap: out-of-bounds memory access (i64.load8_s).' };
+        stack.push(BigInt(memView.getInt8(addr)));
+      } else if (op === OP_I64_LOAD8_U) {
+        const align = readUleb128(body.code, p)!;
+        const off = readUleb128(body.code, align.next)!;
+        p = off.next;
+        const addr = (asNum(stack.pop() ?? 0) >>> 0) + off.value;
+        if (addr + 1 > memory.length) return { ok: false, error: 'WebAssembly trap: out-of-bounds memory access (i64.load8_u).' };
+        stack.push(BigInt(memory[addr]));
+      } else if (op === OP_I64_LOAD16_S) {
+        const align = readUleb128(body.code, p)!;
+        const off = readUleb128(body.code, align.next)!;
+        p = off.next;
+        const addr = (asNum(stack.pop() ?? 0) >>> 0) + off.value;
+        if (addr + 2 > memory.length) return { ok: false, error: 'WebAssembly trap: out-of-bounds memory access (i64.load16_s).' };
+        stack.push(BigInt(memView.getInt16(addr, true)));
+      } else if (op === OP_I64_LOAD16_U) {
+        const align = readUleb128(body.code, p)!;
+        const off = readUleb128(body.code, align.next)!;
+        p = off.next;
+        const addr = (asNum(stack.pop() ?? 0) >>> 0) + off.value;
+        if (addr + 2 > memory.length) return { ok: false, error: 'WebAssembly trap: out-of-bounds memory access (i64.load16_u).' };
+        stack.push(BigInt(memView.getUint16(addr, true)));
+      } else if (op === OP_I64_LOAD32_S) {
+        const align = readUleb128(body.code, p)!;
+        const off = readUleb128(body.code, align.next)!;
+        p = off.next;
+        const addr = (asNum(stack.pop() ?? 0) >>> 0) + off.value;
+        if (addr + 4 > memory.length) return { ok: false, error: 'WebAssembly trap: out-of-bounds memory access (i64.load32_s).' };
+        stack.push(BigInt(memView.getInt32(addr, true)));
+      } else if (op === OP_I64_LOAD32_U) {
+        const align = readUleb128(body.code, p)!;
+        const off = readUleb128(body.code, align.next)!;
+        p = off.next;
+        const addr = (asNum(stack.pop() ?? 0) >>> 0) + off.value;
+        if (addr + 4 > memory.length) return { ok: false, error: 'WebAssembly trap: out-of-bounds memory access (i64.load32_u).' };
+        stack.push(BigInt(memView.getUint32(addr, true)));
       } else if (op === OP_I32_STORE) {
         const align = readUleb128(body.code, p)!;
         const off = readUleb128(body.code, align.next)!;
         p = off.next;
-        const val = (stack.pop() ?? 0) | 0;
-        const addr = ((stack.pop() ?? 0) >>> 0) + off.value;
+        const val = asNum(stack.pop() ?? 0) | 0;
+        const addr = (asNum(stack.pop() ?? 0) >>> 0) + off.value;
         if (addr + 4 > memory.length) return { ok: false, error: 'WebAssembly trap: out-of-bounds memory access (i32.store).' };
         memView.setInt32(addr, val, true);
+      } else if (op === OP_I64_STORE) {
+        const align = readUleb128(body.code, p)!;
+        const off = readUleb128(body.code, align.next)!;
+        p = off.next;
+        const val = asI64(stack.pop() ?? 0n);
+        const addr = (asNum(stack.pop() ?? 0) >>> 0) + off.value;
+        if (addr + 8 > memory.length) return { ok: false, error: 'WebAssembly trap: out-of-bounds memory access (i64.store).' };
+        memView.setBigInt64(addr, val, true);
+      } else if (op === OP_F32_STORE) {
+        const align = readUleb128(body.code, p)!;
+        const off = readUleb128(body.code, align.next)!;
+        p = off.next;
+        const val = asNum(stack.pop() ?? 0);
+        const addr = (asNum(stack.pop() ?? 0) >>> 0) + off.value;
+        if (addr + 4 > memory.length) return { ok: false, error: 'WebAssembly trap: out-of-bounds memory access (f32.store).' };
+        memView.setFloat32(addr, val, true);
+      } else if (op === OP_F64_STORE) {
+        const align = readUleb128(body.code, p)!;
+        const off = readUleb128(body.code, align.next)!;
+        p = off.next;
+        const val = asNum(stack.pop() ?? 0);
+        const addr = (asNum(stack.pop() ?? 0) >>> 0) + off.value;
+        if (addr + 8 > memory.length) return { ok: false, error: 'WebAssembly trap: out-of-bounds memory access (f64.store).' };
+        memView.setFloat64(addr, val, true);
       } else if (op === OP_I32_STORE8) {
         const align = readUleb128(body.code, p)!;
         const off = readUleb128(body.code, align.next)!;
         p = off.next;
-        const val = (stack.pop() ?? 0) & 0xff;
-        const addr = ((stack.pop() ?? 0) >>> 0) + off.value;
+        const val = asNum(stack.pop() ?? 0) & 0xff;
+        const addr = (asNum(stack.pop() ?? 0) >>> 0) + off.value;
         if (addr + 1 > memory.length) return { ok: false, error: 'WebAssembly trap: out-of-bounds memory access (i32.store8).' };
         memory[addr] = val;
+      } else if (op === OP_I32_STORE16) {
+        const align = readUleb128(body.code, p)!;
+        const off = readUleb128(body.code, align.next)!;
+        p = off.next;
+        const val = asNum(stack.pop() ?? 0) & 0xffff;
+        const addr = (asNum(stack.pop() ?? 0) >>> 0) + off.value;
+        if (addr + 2 > memory.length) return { ok: false, error: 'WebAssembly trap: out-of-bounds memory access (i32.store16).' };
+        memView.setUint16(addr, val, true);
+      } else if (op === OP_I64_STORE8) {
+        const align = readUleb128(body.code, p)!;
+        const off = readUleb128(body.code, align.next)!;
+        p = off.next;
+        const val = Number(asI64(stack.pop() ?? 0n) & 0xffn);
+        const addr = (asNum(stack.pop() ?? 0) >>> 0) + off.value;
+        if (addr + 1 > memory.length) return { ok: false, error: 'WebAssembly trap: out-of-bounds memory access (i64.store8).' };
+        memory[addr] = val;
+      } else if (op === OP_I64_STORE16) {
+        const align = readUleb128(body.code, p)!;
+        const off = readUleb128(body.code, align.next)!;
+        p = off.next;
+        const val = Number(asI64(stack.pop() ?? 0n) & 0xffffn);
+        const addr = (asNum(stack.pop() ?? 0) >>> 0) + off.value;
+        if (addr + 2 > memory.length) return { ok: false, error: 'WebAssembly trap: out-of-bounds memory access (i64.store16).' };
+        memView.setUint16(addr, val, true);
+      } else if (op === OP_I64_STORE32) {
+        const align = readUleb128(body.code, p)!;
+        const off = readUleb128(body.code, align.next)!;
+        p = off.next;
+        const val = Number(asI64(stack.pop() ?? 0n) & 0xffffffffn) >>> 0;
+        const addr = (asNum(stack.pop() ?? 0) >>> 0) + off.value;
+        if (addr + 4 > memory.length) return { ok: false, error: 'WebAssembly trap: out-of-bounds memory access (i64.store32).' };
+        memView.setUint32(addr, val, true);
       } else if (op === OP_MEMORY_SIZE) {
         p++;
         stack.push(memPages);
       } else if (op === OP_MEMORY_GROW) {
         p++;
-        const delta = (stack.pop() ?? 0) | 0;
+        const delta = asNum(stack.pop() ?? 0) | 0;
         const maxAllowed = Math.min(mod.memories[0]?.max ?? maxMemoryPages, maxMemoryPages);
         if (delta < 0 || memPages + delta > maxAllowed) {
           stack.push(-1);
@@ -1753,81 +2379,334 @@ export function executeWasmInternal(
         const imm = readSleb128_32(body.code, p)!;
         p = imm.next;
         stack.push(imm.value | 0);
+      } else if (op === OP_I64_CONST) {
+        const imm = readSleb128_64(body.code, p)!;
+        p = imm.next;
+        stack.push(imm.value);
+      } else if (op === OP_I64_EQZ) {
+        stack.push(asI64(stack.pop() ?? 0n) === 0n ? 1 : 0);
+      } else if (op === OP_I64_CLZ) {
+        stack.push(clz64(asI64(stack.pop()!)));
+      } else if (op === OP_I64_CTZ) {
+        stack.push(ctz64(asI64(stack.pop()!)));
+      } else if (op === OP_I64_POPCNT) {
+        stack.push(popcnt64(asI64(stack.pop()!)));
+      } else if (op === OP_I64_ADD) {
+        const b = asI64(stack.pop()!); const a = asI64(stack.pop()!);
+        stack.push(BigInt.asIntN(64, a + b));
+      } else if (op === OP_I64_SUB) {
+        const b = asI64(stack.pop()!); const a = asI64(stack.pop()!);
+        stack.push(BigInt.asIntN(64, a - b));
+      } else if (op === OP_I64_MUL) {
+        const b = asI64(stack.pop()!); const a = asI64(stack.pop()!);
+        stack.push(BigInt.asIntN(64, a * b));
+      } else if (op === OP_I64_DIV_S) {
+        const b = asI64(stack.pop()!); const a = asI64(stack.pop()!);
+        if (b === 0n) return { ok: false, error: 'WebAssembly trap: integer divide by zero (i64.div_s).' };
+        if (a === I64_MIN && b === -1n) return { ok: false, error: 'WebAssembly trap: integer overflow (i64.div_s).' };
+        stack.push(BigInt.asIntN(64, a / b));
+      } else if (op === OP_I64_DIV_U) {
+        const b = BigInt.asUintN(64, asI64(stack.pop()!)); const a = BigInt.asUintN(64, asI64(stack.pop()!));
+        if (b === 0n) return { ok: false, error: 'WebAssembly trap: integer divide by zero (i64.div_u).' };
+        stack.push(BigInt.asIntN(64, a / b));
+      } else if (op === OP_I64_REM_S) {
+        const b = asI64(stack.pop()!); const a = asI64(stack.pop()!);
+        if (b === 0n) return { ok: false, error: 'WebAssembly trap: integer divide by zero (i64.rem_s).' };
+        stack.push(a === I64_MIN && b === -1n ? 0n : BigInt.asIntN(64, a % b));
+      } else if (op === OP_I64_REM_U) {
+        const b = BigInt.asUintN(64, asI64(stack.pop()!)); const a = BigInt.asUintN(64, asI64(stack.pop()!));
+        if (b === 0n) return { ok: false, error: 'WebAssembly trap: integer divide by zero (i64.rem_u).' };
+        stack.push(BigInt.asIntN(64, a % b));
+      } else if (op === OP_I64_AND) {
+        const b = asI64(stack.pop()!); const a = asI64(stack.pop()!);
+        stack.push(BigInt.asIntN(64, a & b));
+      } else if (op === OP_I64_OR) {
+        const b = asI64(stack.pop()!); const a = asI64(stack.pop()!);
+        stack.push(BigInt.asIntN(64, a | b));
+      } else if (op === OP_I64_XOR) {
+        const b = asI64(stack.pop()!); const a = asI64(stack.pop()!);
+        stack.push(BigInt.asIntN(64, a ^ b));
+      } else if (op === OP_I64_SHL) {
+        const b = asI64(stack.pop()!) & 63n; const a = asI64(stack.pop()!);
+        stack.push(BigInt.asIntN(64, a << b));
+      } else if (op === OP_I64_SHR_S) {
+        const b = asI64(stack.pop()!) & 63n; const a = asI64(stack.pop()!);
+        stack.push(BigInt.asIntN(64, a >> b));
+      } else if (op === OP_I64_SHR_U) {
+        const b = asI64(stack.pop()!) & 63n; const a = BigInt.asUintN(64, asI64(stack.pop()!));
+        stack.push(BigInt.asIntN(64, a >> b));
+      } else if (op === OP_I64_ROTL) {
+        const s = asI64(stack.pop()!) & 63n; const u = BigInt.asUintN(64, asI64(stack.pop()!));
+        stack.push(BigInt.asIntN(64, s === 0n ? u : (u << s) | (u >> (64n - s))));
+      } else if (op === OP_I64_ROTR) {
+        const s = asI64(stack.pop()!) & 63n; const u = BigInt.asUintN(64, asI64(stack.pop()!));
+        stack.push(BigInt.asIntN(64, s === 0n ? u : (u >> s) | (u << (64n - s))));
+      } else if (op === OP_I64_EQ) {
+        const b = asI64(stack.pop()!); const a = asI64(stack.pop()!);
+        stack.push(a === b ? 1 : 0);
+      } else if (op === OP_I64_NE) {
+        const b = asI64(stack.pop()!); const a = asI64(stack.pop()!);
+        stack.push(a !== b ? 1 : 0);
+      } else if (op === OP_I64_LT_S) {
+        const b = asI64(stack.pop()!); const a = asI64(stack.pop()!);
+        stack.push(a < b ? 1 : 0);
+      } else if (op === OP_I64_LT_U) {
+        const b = BigInt.asUintN(64, asI64(stack.pop()!)); const a = BigInt.asUintN(64, asI64(stack.pop()!));
+        stack.push(a < b ? 1 : 0);
+      } else if (op === OP_I64_GT_S) {
+        const b = asI64(stack.pop()!); const a = asI64(stack.pop()!);
+        stack.push(a > b ? 1 : 0);
+      } else if (op === OP_I64_GT_U) {
+        const b = BigInt.asUintN(64, asI64(stack.pop()!)); const a = BigInt.asUintN(64, asI64(stack.pop()!));
+        stack.push(a > b ? 1 : 0);
+      } else if (op === OP_I64_LE_S) {
+        const b = asI64(stack.pop()!); const a = asI64(stack.pop()!);
+        stack.push(a <= b ? 1 : 0);
+      } else if (op === OP_I64_LE_U) {
+        const b = BigInt.asUintN(64, asI64(stack.pop()!)); const a = BigInt.asUintN(64, asI64(stack.pop()!));
+        stack.push(a <= b ? 1 : 0);
+      } else if (op === OP_I64_GE_S) {
+        const b = asI64(stack.pop()!); const a = asI64(stack.pop()!);
+        stack.push(a >= b ? 1 : 0);
+      } else if (op === OP_I64_GE_U) {
+        const b = BigInt.asUintN(64, asI64(stack.pop()!)); const a = BigInt.asUintN(64, asI64(stack.pop()!));
+        stack.push(a >= b ? 1 : 0);
+      } else if (op === OP_I32_WRAP_I64) {
+        stack.push(Number(BigInt.asIntN(32, asI64(stack.pop()!))) | 0);
+      } else if (op === OP_I64_EXTEND_I32_S) {
+        stack.push(BigInt(asNum(stack.pop()!) | 0));
+      } else if (op === OP_I64_EXTEND_I32_U) {
+        stack.push(BigInt(asNum(stack.pop()!) >>> 0));
+      } else if (op === OP_F32_CONST) {
+        if (p + 4 > body.code.length) {
+          return { ok: false, error: 'WebAssembly trap: truncated f32.const immediate.' };
+        }
+        stack.push(readF32Le(body.code, p));
+        p += 4;
+      } else if (op === OP_F32_ABS) {
+        stack.push(Math.fround(Math.abs(asNum(stack.pop()!))));
+      } else if (op === OP_F32_NEG) {
+        stack.push(Math.fround(-asNum(stack.pop()!)));
+      } else if (op === OP_F32_SQRT) {
+        stack.push(Math.fround(Math.sqrt(asNum(stack.pop()!))));
+      } else if (op === OP_F32_ADD) {
+        const b = Math.fround(asNum(stack.pop()!)); const a = Math.fround(asNum(stack.pop()!));
+        stack.push(Math.fround(a + b));
+      } else if (op === OP_F32_SUB) {
+        const b = Math.fround(asNum(stack.pop()!)); const a = Math.fround(asNum(stack.pop()!));
+        stack.push(Math.fround(a - b));
+      } else if (op === OP_F32_MUL) {
+        const b = Math.fround(asNum(stack.pop()!)); const a = Math.fround(asNum(stack.pop()!));
+        stack.push(Math.fround(a * b));
+      } else if (op === OP_F32_DIV) {
+        const b = Math.fround(asNum(stack.pop()!)); const a = Math.fround(asNum(stack.pop()!));
+        stack.push(Math.fround(a / b));
+      } else if (op === OP_F32_EQ) {
+        const b = Math.fround(asNum(stack.pop()!)); const a = Math.fround(asNum(stack.pop()!));
+        stack.push(a === b ? 1 : 0);
+      } else if (op === OP_F32_NE) {
+        const b = Math.fround(asNum(stack.pop()!)); const a = Math.fround(asNum(stack.pop()!));
+        stack.push(a !== b ? 1 : 0);
+      } else if (op === OP_F32_LT) {
+        const b = Math.fround(asNum(stack.pop()!)); const a = Math.fround(asNum(stack.pop()!));
+        stack.push(a < b ? 1 : 0);
+      } else if (op === OP_F32_GT) {
+        const b = Math.fround(asNum(stack.pop()!)); const a = Math.fround(asNum(stack.pop()!));
+        stack.push(a > b ? 1 : 0);
+      } else if (op === OP_F32_LE) {
+        const b = Math.fround(asNum(stack.pop()!)); const a = Math.fround(asNum(stack.pop()!));
+        stack.push(a <= b ? 1 : 0);
+      } else if (op === OP_F32_GE) {
+        const b = Math.fround(asNum(stack.pop()!)); const a = Math.fround(asNum(stack.pop()!));
+        stack.push(a >= b ? 1 : 0);
+      } else if (op === OP_F32_CONVERT_I32_S) {
+        stack.push(Math.fround(asNum(stack.pop()!) | 0));
+      } else if (op === OP_I32_TRUNC_F32_S) {
+        const x = Math.fround(asNum(stack.pop()!));
+        if (Number.isNaN(x)) {
+          return { ok: false, error: 'WebAssembly trap: invalid conversion to integer (NaN in i32.trunc_f32_s).' };
+        }
+        if (!Number.isFinite(x)) {
+          return { ok: false, error: 'WebAssembly trap: integer overflow (Infinity in i32.trunc_f32_s).' };
+        }
+        const t = Math.trunc(x);
+        if (t < -2147483648 || t > 2147483647) {
+          return { ok: false, error: 'WebAssembly trap: integer overflow (out of range in i32.trunc_f32_s).' };
+        }
+        stack.push(t | 0);
+      } else if (op === OP_F32_DEMOTE_F64) {
+        stack.push(Math.fround(asNum(stack.pop()!)));
+      } else if (op === OP_F64_PROMOTE_F32) {
+        stack.push(Math.fround(asNum(stack.pop()!)));
+      } else if (op === OP_F64_CONST) {
+        if (p + 8 > body.code.length) {
+          return { ok: false, error: 'WebAssembly trap: truncated f64.const immediate.' };
+        }
+        stack.push(readF64Le(body.code, p));
+        p += 8;
+      } else if (op === OP_F64_ABS) {
+        stack.push(Math.abs(asNum(stack.pop()!)));
+      } else if (op === OP_F64_NEG) {
+        stack.push(-asNum(stack.pop()!));
+      } else if (op === OP_F64_SQRT) {
+        stack.push(Math.sqrt(asNum(stack.pop()!)));
+      } else if (op === OP_F64_ADD) {
+        const b = asNum(stack.pop()!); const a = asNum(stack.pop()!);
+        stack.push(a + b);
+      } else if (op === OP_F64_SUB) {
+        const b = asNum(stack.pop()!); const a = asNum(stack.pop()!);
+        stack.push(a - b);
+      } else if (op === OP_F64_MUL) {
+        const b = asNum(stack.pop()!); const a = asNum(stack.pop()!);
+        stack.push(a * b);
+      } else if (op === OP_F64_DIV) {
+        const b = asNum(stack.pop()!); const a = asNum(stack.pop()!);
+        stack.push(a / b);
+      } else if (op === OP_F64_EQ) {
+        const b = asNum(stack.pop()!); const a = asNum(stack.pop()!);
+        stack.push(a === b ? 1 : 0);
+      } else if (op === OP_F64_NE) {
+        const b = asNum(stack.pop()!); const a = asNum(stack.pop()!);
+        stack.push(a !== b ? 1 : 0);
+      } else if (op === OP_F64_LT) {
+        const b = asNum(stack.pop()!); const a = asNum(stack.pop()!);
+        stack.push(a < b ? 1 : 0);
+      } else if (op === OP_F64_GT) {
+        const b = asNum(stack.pop()!); const a = asNum(stack.pop()!);
+        stack.push(a > b ? 1 : 0);
+      } else if (op === OP_F64_LE) {
+        const b = asNum(stack.pop()!); const a = asNum(stack.pop()!);
+        stack.push(a <= b ? 1 : 0);
+      } else if (op === OP_F64_GE) {
+        const b = asNum(stack.pop()!); const a = asNum(stack.pop()!);
+        stack.push(a >= b ? 1 : 0);
+      } else if (op === OP_F64_CONVERT_I32_S) {
+        stack.push(asNum(stack.pop()!) | 0);
+      } else if (op === OP_I32_TRUNC_F64_S) {
+        const x = asNum(stack.pop()!);
+        if (Number.isNaN(x)) {
+          return { ok: false, error: 'WebAssembly trap: invalid conversion to integer (NaN in i32.trunc_f64_s).' };
+        }
+        if (!Number.isFinite(x)) {
+          return { ok: false, error: 'WebAssembly trap: integer overflow (Infinity in i32.trunc_f64_s).' };
+        }
+        const t = Math.trunc(x);
+        if (t < -2147483648 || t > 2147483647) {
+          return { ok: false, error: 'WebAssembly trap: integer overflow (out of range in i32.trunc_f64_s).' };
+        }
+        stack.push(t | 0);
       } else if (op === OP_I32_EQZ) {
-        stack.push(((stack.pop() ?? 0) | 0) === 0 ? 1 : 0);
+        stack.push((asNum(stack.pop() ?? 0) | 0) === 0 ? 1 : 0);
+      } else if (op === OP_I32_CLZ) {
+        stack.push(Math.clz32(asNum(stack.pop()!) >>> 0) | 0);
+      } else if (op === OP_I32_CTZ) {
+        stack.push(ctz32(asNum(stack.pop()!) | 0));
+      } else if (op === OP_I32_POPCNT) {
+        stack.push(popcnt32(asNum(stack.pop()!) | 0));
       } else if (op === OP_I32_ADD) {
-        const b = stack.pop()! | 0; const a = stack.pop()! | 0;
+        const b = asNum(stack.pop()!) | 0; const a = asNum(stack.pop()!) | 0;
         stack.push((a + b) | 0);
       } else if (op === OP_I32_SUB) {
-        const b = stack.pop()! | 0; const a = stack.pop()! | 0;
+        const b = asNum(stack.pop()!) | 0; const a = asNum(stack.pop()!) | 0;
         stack.push((a - b) | 0);
       } else if (op === OP_I32_MUL) {
-        const b = stack.pop()! | 0; const a = stack.pop()! | 0;
+        const b = asNum(stack.pop()!) | 0; const a = asNum(stack.pop()!) | 0;
         stack.push(Math.imul(a, b));
       } else if (op === OP_I32_DIV_S) {
-        const b = stack.pop()! | 0; const a = stack.pop()! | 0;
+        const b = asNum(stack.pop()!) | 0; const a = asNum(stack.pop()!) | 0;
         if (b === 0) return { ok: false, error: 'WebAssembly trap: integer divide by zero.' };
         if (a === -2147483648 && b === -1) return { ok: false, error: 'WebAssembly trap: integer overflow on i32.div_s.' };
         stack.push(Math.trunc(a / b) | 0);
+      } else if (op === OP_I32_DIV_U) {
+        const b = asNum(stack.pop()!) >>> 0; const a = asNum(stack.pop()!) >>> 0;
+        if (b === 0) return { ok: false, error: 'WebAssembly trap: integer divide by zero (i32.div_u).' };
+        stack.push(Math.trunc(a / b) | 0);
       } else if (op === OP_I32_REM_S) {
-        const b = stack.pop()! | 0; const a = stack.pop()! | 0;
+        const b = asNum(stack.pop()!) | 0; const a = asNum(stack.pop()!) | 0;
         if (b === 0) return { ok: false, error: 'WebAssembly trap: integer divide by zero.' };
         stack.push((a % b) | 0);
+      } else if (op === OP_I32_REM_U) {
+        const b = asNum(stack.pop()!) >>> 0; const a = asNum(stack.pop()!) >>> 0;
+        if (b === 0) return { ok: false, error: 'WebAssembly trap: integer divide by zero (i32.rem_u).' };
+        stack.push((a % b) | 0);
       } else if (op === OP_I32_AND) {
-        const b = stack.pop()! | 0; const a = stack.pop()! | 0;
+        const b = asNum(stack.pop()!) | 0; const a = asNum(stack.pop()!) | 0;
         stack.push(a & b);
       } else if (op === OP_I32_OR) {
-        const b = stack.pop()! | 0; const a = stack.pop()! | 0;
+        const b = asNum(stack.pop()!) | 0; const a = asNum(stack.pop()!) | 0;
         stack.push(a | b);
       } else if (op === OP_I32_XOR) {
-        const b = stack.pop()! | 0; const a = stack.pop()! | 0;
+        const b = asNum(stack.pop()!) | 0; const a = asNum(stack.pop()!) | 0;
         stack.push(a ^ b);
       } else if (op === OP_I32_SHL) {
-        const b = stack.pop()! | 0; const a = stack.pop()! | 0;
+        const b = asNum(stack.pop()!) | 0; const a = asNum(stack.pop()!) | 0;
         stack.push(a << (b & 31));
       } else if (op === OP_I32_SHR_S) {
-        const b = stack.pop()! | 0; const a = stack.pop()! | 0;
+        const b = asNum(stack.pop()!) | 0; const a = asNum(stack.pop()!) | 0;
         stack.push(a >> (b & 31));
+      } else if (op === OP_I32_SHR_U) {
+        const b = asNum(stack.pop()!) | 0; const a = asNum(stack.pop()!) >>> 0;
+        stack.push((a >>> (b & 31)) | 0);
+      } else if (op === OP_I32_ROTL) {
+        const s = asNum(stack.pop()!) & 31; const a = asNum(stack.pop()!) | 0;
+        stack.push((s === 0 ? a : (a << s) | (a >>> (32 - s))) | 0);
+      } else if (op === OP_I32_ROTR) {
+        const s = asNum(stack.pop()!) & 31; const a = asNum(stack.pop()!) | 0;
+        stack.push((s === 0 ? a : (a >>> s) | (a << (32 - s))) | 0);
       } else if (op === OP_I32_EQ) {
-        const b = stack.pop()! | 0; const a = stack.pop()! | 0;
+        const b = asNum(stack.pop()!) | 0; const a = asNum(stack.pop()!) | 0;
         stack.push(a === b ? 1 : 0);
       } else if (op === OP_I32_NE) {
-        const b = stack.pop()! | 0; const a = stack.pop()! | 0;
+        const b = asNum(stack.pop()!) | 0; const a = asNum(stack.pop()!) | 0;
         stack.push(a !== b ? 1 : 0);
       } else if (op === OP_I32_LT_S) {
-        const b = stack.pop()! | 0; const a = stack.pop()! | 0;
+        const b = asNum(stack.pop()!) | 0; const a = asNum(stack.pop()!) | 0;
+        stack.push(a < b ? 1 : 0);
+      } else if (op === OP_I32_LT_U) {
+        const b = asNum(stack.pop()!) >>> 0; const a = asNum(stack.pop()!) >>> 0;
         stack.push(a < b ? 1 : 0);
       } else if (op === OP_I32_GT_S) {
-        const b = stack.pop()! | 0; const a = stack.pop()! | 0;
+        const b = asNum(stack.pop()!) | 0; const a = asNum(stack.pop()!) | 0;
+        stack.push(a > b ? 1 : 0);
+      } else if (op === OP_I32_GT_U) {
+        const b = asNum(stack.pop()!) >>> 0; const a = asNum(stack.pop()!) >>> 0;
         stack.push(a > b ? 1 : 0);
       } else if (op === OP_I32_LE_S) {
-        const b = stack.pop()! | 0; const a = stack.pop()! | 0;
+        const b = asNum(stack.pop()!) | 0; const a = asNum(stack.pop()!) | 0;
+        stack.push(a <= b ? 1 : 0);
+      } else if (op === OP_I32_LE_U) {
+        const b = asNum(stack.pop()!) >>> 0; const a = asNum(stack.pop()!) >>> 0;
         stack.push(a <= b ? 1 : 0);
       } else if (op === OP_I32_GE_S) {
-        const b = stack.pop()! | 0; const a = stack.pop()! | 0;
+        const b = asNum(stack.pop()!) | 0; const a = asNum(stack.pop()!) | 0;
+        stack.push(a >= b ? 1 : 0);
+      } else if (op === OP_I32_GE_U) {
+        const b = asNum(stack.pop()!) >>> 0; const a = asNum(stack.pop()!) >>> 0;
         stack.push(a >= b ? 1 : 0);
       } else if (op === OP_DROP) {
         stack.pop();
       } else if (op === OP_SELECT) {
-        const cond = stack.pop()! | 0;
-        const val2 = stack.pop()! | 0;
-        const val1 = stack.pop()! | 0;
+        const cond = asNum(stack.pop()!) | 0;
+        const val2 = stack.pop()!;
+        const val1 = stack.pop()!;
         stack.push(cond !== 0 ? val1 : val2);
       } else if (op === OP_CALL) {
         const idx = readUleb128(body.code, p)!;
         p = idx.next;
         const calleeSig = getFuncSig(idx.value);
-        const subArgs: number[] = new Array(calleeSig.params.length);
-        for (let k = calleeSig.params.length - 1; k >= 0; k--) subArgs[k] = stack.pop()! | 0;
+        const subArgs: Array<number | bigint> = new Array(calleeSig.params.length);
+        for (let k = calleeSig.params.length - 1; k >= 0; k--) {
+          subArgs[k] = coerceWasmVal(calleeSig.params[k], stack.pop()!);
+        }
         const res = invoke(idx.value, subArgs, depth + 1);
         if (!res.ok) return res;
-        if (calleeSig.results.length > 0) stack.push(res.value ?? 0);
+        if (calleeSig.results.length > 0) stack.push(res.value ?? (calleeSig.results[0] === VALTYPE_I64 ? 0n : 0));
         if (haltedByExit) return { ok: true };
       } else if (op === OP_CALL_INDIRECT) {
         const typeIdx = readUleb128(body.code, p)!;
         const tableIdx = readUleb128(body.code, typeIdx.next)!;
         p = tableIdx.next;
-        const elemIdx = stack.pop()! >>> 0;
+        const elemIdx = asNum(stack.pop()!) >>> 0;
         const expectedSig = mod.types[typeIdx.value];
         const tbl = tables[tableIdx.value];
         if (!tbl || elemIdx >= tbl.length) {
@@ -1846,17 +2725,58 @@ export function executeWasmInternal(
         if (!sigMatches) {
           return { ok: false, error: 'WebAssembly trap: indirect call type mismatch.' };
         }
-        const subArgs: number[] = new Array(expectedSig.params.length);
-        for (let k = expectedSig.params.length - 1; k >= 0; k--) subArgs[k] = stack.pop()! | 0;
+        const subArgs: Array<number | bigint> = new Array(expectedSig.params.length);
+        for (let k = expectedSig.params.length - 1; k >= 0; k--) {
+          subArgs[k] = coerceWasmVal(expectedSig.params[k], stack.pop()!);
+        }
         const res = invoke(targetFuncIdx, subArgs, depth + 1);
         if (!res.ok) return res;
-        if (expectedSig.results.length > 0) stack.push(res.value ?? 0);
+        if (expectedSig.results.length > 0) stack.push(res.value ?? (expectedSig.results[0] === VALTYPE_I64 ? 0n : 0));
         if (haltedByExit) return { ok: true };
+      } else if (op === OP_PREFIX_MISC) {
+        const sub = readUleb128(body.code, p)!;
+        p = sub.next;
+        if (sub.value === OP_MISC_MEMORY_INIT) {
+          const dataIdx = readUleb128(body.code, p)!;
+          p = dataIdx.next + 1; // skip memidx 0
+          const len = asNum(stack.pop()!) >>> 0;
+          const src = asNum(stack.pop()!) >>> 0;
+          const dst = asNum(stack.pop()!) >>> 0;
+          const seg = runtimeDataSegments[dataIdx.value];
+          if (!seg || src + len > seg.length || dst + len > memory.length) {
+            return { ok: false, error: 'WebAssembly trap: out of bounds memory access (memory.init).' };
+          }
+          if (len > 0) memory.set(seg.subarray(src, src + len), dst);
+        } else if (sub.value === OP_MISC_DATA_DROP) {
+          const dataIdx = readUleb128(body.code, p)!;
+          p = dataIdx.next;
+          runtimeDataSegments[dataIdx.value] = new Uint8Array(0);
+        } else if (sub.value === OP_MISC_MEMORY_COPY) {
+          p += 2; // skip dstmem 0, srcmem 0
+          const len = asNum(stack.pop()!) >>> 0;
+          const src = asNum(stack.pop()!) >>> 0;
+          const dst = asNum(stack.pop()!) >>> 0;
+          if (src + len > memory.length || dst + len > memory.length) {
+            return { ok: false, error: 'WebAssembly trap: out of bounds memory access (memory.copy).' };
+          }
+          if (len > 0) memory.copyWithin(dst, src, src + len);
+        } else if (sub.value === OP_MISC_MEMORY_FILL) {
+          p += 1; // skip memidx 0
+          const len = asNum(stack.pop()!) >>> 0;
+          const val = asNum(stack.pop()!) & 0xff;
+          const dst = asNum(stack.pop()!) >>> 0;
+          if (dst + len > memory.length) {
+            return { ok: false, error: 'WebAssembly trap: out of bounds memory access (memory.fill).' };
+          }
+          if (len > 0) memory.fill(val, dst, dst + len);
+        } else {
+          return { ok: false, error: `Unsupported 0xfc sub-opcode 0x${sub.value.toString(16)}.` };
+        }
       } else {
         return { ok: false, error: `Unsupported opcode 0x${op.toString(16)}.` };
       }
     }
-    return { ok: true, value: sig.results.length > 0 ? (stack.pop() ?? 0) | 0 : undefined };
+    return { ok: true, value: formatReturn(stack.pop()) };
   };
 
   const out = invoke(exp.index, args, 0);
@@ -1870,10 +2790,17 @@ export function executeWasmInternal(
       error: out.error,
     };
   }
+  const numVal: number | undefined =
+    typeof out.value === 'bigint'
+      ? Number.isSafeInteger(Number(out.value))
+        ? Number(out.value)
+        : undefined
+      : out.value;
   return {
     ok: true,
     engine: 'valdevra-internal-wasm-interpreter',
-    value: out.value,
+    value: numVal,
+    ...(typeof out.value === 'bigint' ? { valueI64: out.value } : {}),
     steps,
     memoryBytes: memory.length,
     ...(wasiHost ? { stdout: wasiHost.readStdout(), exitCode: wasiHost.getExitCode() ?? undefined } : {}),
@@ -1973,38 +2900,57 @@ export function parseWatSubset(wat: string): { ok: boolean; bytes: Uint8Array; e
     rawElems.push({ offset: Number(em[1]) | 0, refs });
   }
 
-  // Optional (data (i32.const offset) "...")
-  const dataSegments: Array<{ offset: number; bytes: number[] }> = [];
-  const dataRe = /\(\s*data\s+\(\s*i32\.const\s+(-?\d+)\s*\)\s+"((?:\\.|[^"\\])*)"\s*\)/g;
+  // Optional active (data (i32.const offset) "...") or passive (data "...")
+  const dataSegments: Array<{ mode: 'active' | 'passive'; offset: number; bytes: number[] }> = [];
+  const dataRe = /\(\s*data\s+(?:\(\s*i32\.const\s+(-?\d+)\s*\)\s+)?"((?:\\.|[^"\\])*)"\s*\)/g;
   let dm: RegExpExecArray | null;
   while ((dm = dataRe.exec(cleaned)) !== null) {
-    dataSegments.push({ offset: Number(dm[1]) | 0, bytes: decodeWatString(dm[2]) });
+    if (dm[1] !== undefined) {
+      dataSegments.push({ mode: 'active', offset: Number(dm[1]) | 0, bytes: decodeWatString(dm[2]) });
+    } else {
+      dataSegments.push({ mode: 'passive', offset: 0, bytes: decodeWatString(dm[2]) });
+    }
   }
+  let needsDataCountSection = dataSegments.some((s) => s.mode === 'passive');
 
-  // Optional (global [$name] (mut i32) (i32.const V)) or immutable (global [$name] i32 (i32.const V))
+  // Optional (global [$name] (mut i32|i64|f32|f64) (i32.const|i64.const|f32.const|f64.const V)) or immutable
   const globalNames = new Map<string, number>();
-  const globals: Array<{ mutable: boolean; init: number }> = [];
-  const globalRe = /\(\s*global\s+(?:(\$[A-Za-z0-9_.-]+)\s+)?(?:\(\s*(mut)\s+i32\s*\)|i32)\s+\(\s*i32\.const\s+(-?\d+)\s*\)\s*\)/g;
+  const globals: Array<{ valType: number; mutable: boolean; init: number | bigint }> = [];
+  const globalRe = /\(\s*global\s+(?:(\$[A-Za-z0-9_.-]+)\s+)?(?:\(\s*(mut)\s+(i32|i64|f32|f64)\s*\)|(i32|i64|f32|f64))\s+\(\s*(i32|i64|f32|f64)\.const\s+(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)\s*\)\s*\)/g;
   let gm: RegExpExecArray | null;
   while ((gm = globalRe.exec(cleaned)) !== null) {
     if (gm[1]) globalNames.set(gm[1], globals.length);
-    globals.push({ mutable: gm[2] === 'mut', init: Number(gm[3]) | 0 });
+    const typeName = gm[3] ?? gm[4];
+    const valType =
+      typeName === 'f64' ? VALTYPE_F64 : typeName === 'f32' ? VALTYPE_F32 : typeName === 'i64' ? VALTYPE_I64 : VALTYPE_I32;
+    globals.push({
+      valType,
+      mutable: gm[2] === 'mut',
+      init:
+        valType === VALTYPE_I64
+          ? BigInt.asIntN(64, BigInt(gm[6]))
+          : valType === VALTYPE_F64
+          ? Number(gm[6])
+          : valType === VALTYPE_F32
+          ? Math.fround(Number(gm[6]))
+          : Number(gm[6]) | 0,
+    });
   }
 
   const typeIndexBySig = new Map<string, number>();
   const typePayloads: number[][] = [];
-  const getOrAddType = (paramCount: number, resultCount: number): number => {
-    const key = `${paramCount}:${resultCount}`;
+  const getOrAddType = (paramTypes: number[], resultTypes: number[]): number => {
+    const key = `${paramTypes.join(',')}:${resultTypes.join(',')}`;
     let tIdx = typeIndexBySig.get(key);
     if (tIdx === undefined) {
       tIdx = typePayloads.length;
       typeIndexBySig.set(key, tIdx);
       typePayloads.push([
         FUNC_TYPE,
-        ...encodeUnsignedLeb128(paramCount),
-        ...Array(paramCount).fill(VALTYPE_I32),
-        ...encodeUnsignedLeb128(resultCount),
-        ...Array(resultCount).fill(VALTYPE_I32),
+        ...encodeUnsignedLeb128(paramTypes.length),
+        ...paramTypes,
+        ...encodeUnsignedLeb128(resultTypes.length),
+        ...resultTypes,
       ]);
     }
     return tIdx;
@@ -2020,37 +2966,41 @@ export function parseWatSubset(wat: string): { ok: boolean; bytes: Uint8Array; e
     rawFuncs.push({ sym: m[1], name: m[2], inner: m[3] });
   }
 
-  const importTypeIndices = imports.map((imp) => getOrAddType(imp.paramCount, imp.resultCount));
+  const importTypeIndices = imports.map((imp) =>
+    getOrAddType(Array(imp.paramCount).fill(VALTYPE_I32), Array(imp.resultCount).fill(VALTYPE_I32))
+  );
 
-  const funcs: Array<{ name: string; paramCount: number; localCount: number; resultCount: number; body: number[] }> = [];
+  const funcs: Array<{ name: string; paramTypes: number[]; localTypes: number[]; resultTypes: number[]; body: number[] }> = [];
   for (const rf of rawFuncs) {
     const { name, inner } = rf;
-    let paramCount = 0;
-    let localCount = 0;
-    let resultCount = 0;
+    const paramTypes: number[] = [];
+    const localTypes: number[] = [];
+    const resultTypes: number[] = [];
     const localNames = new Map<string, number>();
     let bodyText = inner.trimStart();
-    const headerParamRe = /^\(\s*param\s+(?:(\$[A-Za-z0-9_.-]+)\s+)?i32\s*\)\s*/;
-    const headerResultRe = /^\(\s*result\s+i32\s*\)\s*/;
-    const headerLocalRe = /^\(\s*local\s+(?:(\$[A-Za-z0-9_.-]+)\s+)?i32\s*\)\s*/;
+    const parseValType = (t: string) =>
+      t === 'f64' ? VALTYPE_F64 : t === 'f32' ? VALTYPE_F32 : t === 'i64' ? VALTYPE_I64 : VALTYPE_I32;
+    const headerParamRe = /^\(\s*param\s+(?:(\$[A-Za-z0-9_.-]+)\s+)?(i32|i64|f32|f64)\s*\)\s*/;
+    const headerResultRe = /^\(\s*result\s+(i32|i64|f32|f64)\s*\)\s*/;
+    const headerLocalRe = /^\(\s*local\s+(?:(\$[A-Za-z0-9_.-]+)\s+)?(i32|i64|f32|f64)\s*\)\s*/;
     while (true) {
       const hp = bodyText.match(headerParamRe);
       if (hp) {
-        if (hp[1]) localNames.set(hp[1], paramCount);
-        paramCount += 1;
+        if (hp[1]) localNames.set(hp[1], paramTypes.length);
+        paramTypes.push(parseValType(hp[2]));
         bodyText = bodyText.slice(hp[0].length);
         continue;
       }
       const hr = bodyText.match(headerResultRe);
       if (hr) {
-        resultCount = 1;
+        resultTypes.push(parseValType(hr[1]));
         bodyText = bodyText.slice(hr[0].length);
         continue;
       }
       const hl = bodyText.match(headerLocalRe);
       if (hl) {
-        if (hl[1]) localNames.set(hl[1], paramCount + localCount);
-        localCount += 1;
+        if (hl[1]) localNames.set(hl[1], paramTypes.length + localTypes.length);
+        localTypes.push(parseValType(hl[2]));
         bodyText = bodyText.slice(hl[0].length);
         continue;
       }
@@ -2059,7 +3009,7 @@ export function parseWatSubset(wat: string): { ok: boolean; bytes: Uint8Array; e
     bodyText = bodyText.trim();
     const tokens = bodyText.replace(/[()]/g, ' ').trim().split(/\s+/).filter(Boolean);
     const body: number[] = [];
-    const totalLocals = paramCount + localCount;
+    const totalLocals = paramTypes.length + localTypes.length;
     const resolveLocal = (ref?: string) => {
       if (!ref) return undefined;
       const idx = ref.startsWith('$') ? localNames.get(ref) : Number(ref);
@@ -2100,20 +3050,20 @@ export function parseWatSubset(wat: string): { ok: boolean; bytes: Uint8Array; e
           const n = Number(tokens[i]);
           if (Number.isInteger(n) && n >= 0) tIdx = n;
         } else {
-          let pCount = 0;
-          let rCount = 0;
+          const pTypes: number[] = [];
+          const rTypes: number[] = [];
           while (i + 1 < tokens.length && tokens[i + 1] === 'param') {
             i++;
-            while (i + 1 < tokens.length && tokens[i + 1] === 'i32') {
+            while (i + 1 < tokens.length && (tokens[i + 1] === 'i32' || tokens[i + 1] === 'i64' || tokens[i + 1] === 'f32' || tokens[i + 1] === 'f64')) {
               i++;
-              pCount++;
+              pTypes.push(parseValType(tokens[i]));
             }
           }
-          if (i + 1 < tokens.length && tokens[i + 1] === 'result' && tokens[i + 2] === 'i32') {
+          if (i + 1 < tokens.length && tokens[i + 1] === 'result' && (tokens[i + 2] === 'i32' || tokens[i + 2] === 'i64' || tokens[i + 2] === 'f32' || tokens[i + 2] === 'f64')) {
+            rTypes.push(parseValType(tokens[i + 2]));
             i += 2;
-            rCount = 1;
           }
-          tIdx = getOrAddType(pCount, rCount);
+          tIdx = getOrAddType(pTypes, rTypes);
         }
         if (tIdx === undefined) {
           return { ok: false, bytes: new Uint8Array(0), exports: [], error: `Invalid call_indirect signature in "${name}".` };
@@ -2125,12 +3075,40 @@ export function parseWatSubset(wat: string): { ok: boolean; bytes: Uint8Array; e
           return { ok: false, bytes: new Uint8Array(0), exports: [], error: `Invalid i32.const immediate in "${name}".` };
         }
         body.push(OP_I32_CONST, ...encodeSignedLeb128(imm));
-      } else if (tok === 'block') body.push(OP_BLOCK, BLOCKTYPE_EMPTY);
-      else if (tok === 'loop') body.push(OP_LOOP, BLOCKTYPE_EMPTY);
-      else if (tok === 'if') {
-        if (tokens[i + 1] === 'result' && tokens[i + 2] === 'i32') {
+      } else if (tok === 'i64.const') {
+        const immTok = tokens[++i];
+        if (!immTok || !/^-?\d+$/.test(immTok)) {
+          return { ok: false, bytes: new Uint8Array(0), exports: [], error: `Invalid i64.const immediate "${immTok}" in "${name}".` };
+        }
+        body.push(OP_I64_CONST, ...encodeSignedLeb128_64(BigInt(immTok)));
+      } else if (tok === 'f32.const') {
+        const immTok = tokens[++i];
+        const imm = Number(immTok);
+        if (immTok === undefined || (!Number.isFinite(imm) && !/^[+-]?(?:inf|nan)$/i.test(immTok))) {
+          return { ok: false, bytes: new Uint8Array(0), exports: [], error: `Invalid f32.const immediate "${immTok}" in "${name}".` };
+        }
+        const f32Val = immTok === 'inf' || immTok === '+inf' ? Infinity : immTok === '-inf' ? -Infinity : /^nan$/i.test(immTok) ? NaN : Math.fround(imm);
+        body.push(OP_F32_CONST, ...encodeF32Le(f32Val));
+      } else if (tok === 'f64.const') {
+        const immTok = tokens[++i];
+        const imm = Number(immTok);
+        if (immTok === undefined || (!Number.isFinite(imm) && !/^[+-]?(?:inf|nan)$/i.test(immTok))) {
+          return { ok: false, bytes: new Uint8Array(0), exports: [], error: `Invalid f64.const immediate "${immTok}" in "${name}".` };
+        }
+        const f64Val = immTok === 'inf' || immTok === '+inf' ? Infinity : immTok === '-inf' ? -Infinity : /^nan$/i.test(immTok) ? NaN : imm;
+        body.push(OP_F64_CONST, ...encodeF64Le(f64Val));
+      } else if (tok === 'block') {
+        if (tokens[i + 1] === 'result' && (tokens[i + 2] === 'i32' || tokens[i + 2] === 'i64' || tokens[i + 2] === 'f32' || tokens[i + 2] === 'f64')) {
+          body.push(OP_BLOCK, parseValType(tokens[i + 2]));
           i += 2;
-          body.push(OP_IF, VALTYPE_I32);
+        } else {
+          body.push(OP_BLOCK, BLOCKTYPE_EMPTY);
+        }
+      } else if (tok === 'loop') body.push(OP_LOOP, BLOCKTYPE_EMPTY);
+      else if (tok === 'if') {
+        if (tokens[i + 1] === 'result' && (tokens[i + 2] === 'i32' || tokens[i + 2] === 'i64' || tokens[i + 2] === 'f32' || tokens[i + 2] === 'f64')) {
+          body.push(OP_IF, parseValType(tokens[i + 2]));
+          i += 2;
         } else {
           body.push(OP_IF, BLOCKTYPE_EMPTY);
         }
@@ -2143,43 +3121,152 @@ export function parseWatSubset(wat: string): { ok: boolean; bytes: Uint8Array; e
         }
         body.push(tok === 'br' ? OP_BR : OP_BR_IF, ...encodeUnsignedLeb128(d));
       } else if (tok === 'i32.load') body.push(OP_I32_LOAD, 2, 0);
+      else if (tok === 'i32.load8_s') body.push(OP_I32_LOAD8_S, 0, 0);
       else if (tok === 'i32.load8_u') body.push(OP_I32_LOAD8_U, 0, 0);
+      else if (tok === 'i32.load16_s') body.push(OP_I32_LOAD16_S, 1, 0);
+      else if (tok === 'i32.load16_u') body.push(OP_I32_LOAD16_U, 1, 0);
       else if (tok === 'i32.store') body.push(OP_I32_STORE, 2, 0);
       else if (tok === 'i32.store8') body.push(OP_I32_STORE8, 0, 0);
+      else if (tok === 'i32.store16') body.push(OP_I32_STORE16, 1, 0);
       else if (tok === 'memory.size') body.push(OP_MEMORY_SIZE, 0);
       else if (tok === 'memory.grow') body.push(OP_MEMORY_GROW, 0);
+      else if (tok === 'memory.copy') body.push(OP_PREFIX_MISC, OP_MISC_MEMORY_COPY, 0, 0);
+      else if (tok === 'memory.fill') body.push(OP_PREFIX_MISC, OP_MISC_MEMORY_FILL, 0);
+      else if (tok === 'memory.init' || tok === 'data.drop') {
+        const dIdx = Number(tokens[++i]);
+        if (!Number.isInteger(dIdx) || dIdx < 0) {
+          return { ok: false, bytes: new Uint8Array(0), exports: [], error: `Invalid data segment index for ${tok} in "${name}".` };
+        }
+        needsDataCountSection = true;
+        if (tok === 'memory.init') {
+          body.push(OP_PREFIX_MISC, OP_MISC_MEMORY_INIT, ...encodeUnsignedLeb128(dIdx), 0);
+        } else {
+          body.push(OP_PREFIX_MISC, OP_MISC_DATA_DROP, ...encodeUnsignedLeb128(dIdx));
+        }
+      }
       else if (tok === 'drop') body.push(OP_DROP);
       else if (tok === 'select') body.push(OP_SELECT);
       else if (tok === 'return') body.push(OP_RETURN);
       else if (tok === 'i32.eqz') body.push(OP_I32_EQZ);
+      else if (tok === 'i32.clz') body.push(OP_I32_CLZ);
+      else if (tok === 'i32.ctz') body.push(OP_I32_CTZ);
+      else if (tok === 'i32.popcnt') body.push(OP_I32_POPCNT);
       else if (tok === 'i32.add') body.push(OP_I32_ADD);
       else if (tok === 'i32.sub') body.push(OP_I32_SUB);
       else if (tok === 'i32.mul') body.push(OP_I32_MUL);
       else if (tok === 'i32.div_s') body.push(OP_I32_DIV_S);
+      else if (tok === 'i32.div_u') body.push(OP_I32_DIV_U);
       else if (tok === 'i32.rem_s') body.push(OP_I32_REM_S);
+      else if (tok === 'i32.rem_u') body.push(OP_I32_REM_U);
       else if (tok === 'i32.and') body.push(OP_I32_AND);
       else if (tok === 'i32.or') body.push(OP_I32_OR);
       else if (tok === 'i32.xor') body.push(OP_I32_XOR);
       else if (tok === 'i32.shl') body.push(OP_I32_SHL);
       else if (tok === 'i32.shr_s') body.push(OP_I32_SHR_S);
+      else if (tok === 'i32.shr_u') body.push(OP_I32_SHR_U);
+      else if (tok === 'i32.rotl') body.push(OP_I32_ROTL);
+      else if (tok === 'i32.rotr') body.push(OP_I32_ROTR);
       else if (tok === 'i32.eq') body.push(OP_I32_EQ);
       else if (tok === 'i32.ne') body.push(OP_I32_NE);
       else if (tok === 'i32.lt_s') body.push(OP_I32_LT_S);
+      else if (tok === 'i32.lt_u') body.push(OP_I32_LT_U);
       else if (tok === 'i32.gt_s') body.push(OP_I32_GT_S);
+      else if (tok === 'i32.gt_u') body.push(OP_I32_GT_U);
       else if (tok === 'i32.le_s') body.push(OP_I32_LE_S);
+      else if (tok === 'i32.le_u') body.push(OP_I32_LE_U);
       else if (tok === 'i32.ge_s') body.push(OP_I32_GE_S);
+      else if (tok === 'i32.ge_u') body.push(OP_I32_GE_U);
+      else if (tok === 'i64.load') body.push(OP_I64_LOAD, 3, 0);
+      else if (tok === 'i64.load8_s') body.push(OP_I64_LOAD8_S, 0, 0);
+      else if (tok === 'i64.load8_u') body.push(OP_I64_LOAD8_U, 0, 0);
+      else if (tok === 'i64.load16_s') body.push(OP_I64_LOAD16_S, 1, 0);
+      else if (tok === 'i64.load16_u') body.push(OP_I64_LOAD16_U, 1, 0);
+      else if (tok === 'i64.load32_s') body.push(OP_I64_LOAD32_S, 2, 0);
+      else if (tok === 'i64.load32_u') body.push(OP_I64_LOAD32_U, 2, 0);
+      else if (tok === 'i64.store') body.push(OP_I64_STORE, 3, 0);
+      else if (tok === 'i64.store8') body.push(OP_I64_STORE8, 0, 0);
+      else if (tok === 'i64.store16') body.push(OP_I64_STORE16, 1, 0);
+      else if (tok === 'i64.store32') body.push(OP_I64_STORE32, 2, 0);
+      else if (tok === 'i64.eqz') body.push(OP_I64_EQZ);
+      else if (tok === 'i64.clz') body.push(OP_I64_CLZ);
+      else if (tok === 'i64.ctz') body.push(OP_I64_CTZ);
+      else if (tok === 'i64.popcnt') body.push(OP_I64_POPCNT);
+      else if (tok === 'i64.add') body.push(OP_I64_ADD);
+      else if (tok === 'i64.sub') body.push(OP_I64_SUB);
+      else if (tok === 'i64.mul') body.push(OP_I64_MUL);
+      else if (tok === 'i64.div_s') body.push(OP_I64_DIV_S);
+      else if (tok === 'i64.div_u') body.push(OP_I64_DIV_U);
+      else if (tok === 'i64.rem_s') body.push(OP_I64_REM_S);
+      else if (tok === 'i64.rem_u') body.push(OP_I64_REM_U);
+      else if (tok === 'i64.and') body.push(OP_I64_AND);
+      else if (tok === 'i64.or') body.push(OP_I64_OR);
+      else if (tok === 'i64.xor') body.push(OP_I64_XOR);
+      else if (tok === 'i64.shl') body.push(OP_I64_SHL);
+      else if (tok === 'i64.shr_s') body.push(OP_I64_SHR_S);
+      else if (tok === 'i64.shr_u') body.push(OP_I64_SHR_U);
+      else if (tok === 'i64.rotl') body.push(OP_I64_ROTL);
+      else if (tok === 'i64.rotr') body.push(OP_I64_ROTR);
+      else if (tok === 'i64.eq') body.push(OP_I64_EQ);
+      else if (tok === 'i64.ne') body.push(OP_I64_NE);
+      else if (tok === 'i64.lt_s') body.push(OP_I64_LT_S);
+      else if (tok === 'i64.lt_u') body.push(OP_I64_LT_U);
+      else if (tok === 'i64.gt_s') body.push(OP_I64_GT_S);
+      else if (tok === 'i64.gt_u') body.push(OP_I64_GT_U);
+      else if (tok === 'i64.le_s') body.push(OP_I64_LE_S);
+      else if (tok === 'i64.le_u') body.push(OP_I64_LE_U);
+      else if (tok === 'i64.ge_s') body.push(OP_I64_GE_S);
+      else if (tok === 'i64.ge_u') body.push(OP_I64_GE_U);
+      else if (tok === 'i32.wrap_i64') body.push(OP_I32_WRAP_I64);
+      else if (tok === 'i64.extend_i32_s') body.push(OP_I64_EXTEND_I32_S);
+      else if (tok === 'i64.extend_i32_u') body.push(OP_I64_EXTEND_I32_U);
+      else if (tok === 'f32.load') body.push(OP_F32_LOAD, 2, 0);
+      else if (tok === 'f32.store') body.push(OP_F32_STORE, 2, 0);
+      else if (tok === 'f32.abs') body.push(OP_F32_ABS);
+      else if (tok === 'f32.neg') body.push(OP_F32_NEG);
+      else if (tok === 'f32.sqrt') body.push(OP_F32_SQRT);
+      else if (tok === 'f32.add') body.push(OP_F32_ADD);
+      else if (tok === 'f32.sub') body.push(OP_F32_SUB);
+      else if (tok === 'f32.mul') body.push(OP_F32_MUL);
+      else if (tok === 'f32.div') body.push(OP_F32_DIV);
+      else if (tok === 'f32.eq') body.push(OP_F32_EQ);
+      else if (tok === 'f32.ne') body.push(OP_F32_NE);
+      else if (tok === 'f32.lt') body.push(OP_F32_LT);
+      else if (tok === 'f32.gt') body.push(OP_F32_GT);
+      else if (tok === 'f32.le') body.push(OP_F32_LE);
+      else if (tok === 'f32.ge') body.push(OP_F32_GE);
+      else if (tok === 'f32.convert_i32_s') body.push(OP_F32_CONVERT_I32_S);
+      else if (tok === 'i32.trunc_f32_s') body.push(OP_I32_TRUNC_F32_S);
+      else if (tok === 'f32.demote_f64') body.push(OP_F32_DEMOTE_F64);
+      else if (tok === 'f64.promote_f32') body.push(OP_F64_PROMOTE_F32);
+      else if (tok === 'f64.load') body.push(OP_F64_LOAD, 3, 0);
+      else if (tok === 'f64.store') body.push(OP_F64_STORE, 3, 0);
+      else if (tok === 'f64.abs') body.push(OP_F64_ABS);
+      else if (tok === 'f64.neg') body.push(OP_F64_NEG);
+      else if (tok === 'f64.sqrt') body.push(OP_F64_SQRT);
+      else if (tok === 'f64.add') body.push(OP_F64_ADD);
+      else if (tok === 'f64.sub') body.push(OP_F64_SUB);
+      else if (tok === 'f64.mul') body.push(OP_F64_MUL);
+      else if (tok === 'f64.div') body.push(OP_F64_DIV);
+      else if (tok === 'f64.eq') body.push(OP_F64_EQ);
+      else if (tok === 'f64.ne') body.push(OP_F64_NE);
+      else if (tok === 'f64.lt') body.push(OP_F64_LT);
+      else if (tok === 'f64.gt') body.push(OP_F64_GT);
+      else if (tok === 'f64.le') body.push(OP_F64_LE);
+      else if (tok === 'f64.ge') body.push(OP_F64_GE);
+      else if (tok === 'f64.convert_i32_s') body.push(OP_F64_CONVERT_I32_S);
+      else if (tok === 'i32.trunc_f64_s') body.push(OP_I32_TRUNC_F64_S);
       else {
         return { ok: false, bytes: new Uint8Array(0), exports: [], error: `Unsupported WAT token "${tok}" in "${name}".` };
       }
     }
-    funcs.push({ name, paramCount, localCount, resultCount, body });
+    funcs.push({ name, paramTypes, localTypes, resultTypes, body });
   }
 
   if (funcs.length === 0) {
     return { ok: false, bytes: new Uint8Array(0), exports: [], error: 'No valid (func (export "...") ...) declarations found in WAT input.' };
   }
 
-  const funcTypeIndices = funcs.map((fn) => getOrAddType(fn.paramCount, fn.resultCount));
+  const funcTypeIndices = funcs.map((fn) => getOrAddType(fn.paramTypes, fn.resultTypes));
 
   // Resolve elem references after function symbols are populated
   const elementSegments: Array<{ offset: number; funcIndices: number[] }> = [];
@@ -2244,7 +3331,15 @@ export function parseWatSubset(wat: string): { ok: boolean; bytes: Uint8Array; e
       ...makeSection(
         6,
         makeVector(
-          globals.map((g) => [VALTYPE_I32, g.mutable ? 1 : 0, OP_I32_CONST, ...encodeSignedLeb128(g.init), OP_END])
+          globals.map((g) =>
+            g.valType === VALTYPE_F64
+              ? [VALTYPE_F64, g.mutable ? 1 : 0, OP_F64_CONST, ...encodeF64Le(asNum(g.init)), OP_END]
+              : g.valType === VALTYPE_F32
+              ? [VALTYPE_F32, g.mutable ? 1 : 0, OP_F32_CONST, ...encodeF32Le(asNum(g.init)), OP_END]
+              : g.valType === VALTYPE_I64
+              ? [VALTYPE_I64, g.mutable ? 1 : 0, OP_I64_CONST, ...encodeSignedLeb128_64(asI64(g.init)), OP_END]
+              : [VALTYPE_I32, g.mutable ? 1 : 0, OP_I32_CONST, ...encodeSignedLeb128(asNum(g.init)), OP_END]
+          )
         )
       )
     );
@@ -2277,11 +3372,24 @@ export function parseWatSubset(wat: string): { ok: boolean; bytes: Uint8Array; e
     );
   }
 
+  if (needsDataCountSection) {
+    sections.push(...makeSection(12, encodeUnsignedLeb128(dataSegments.length)));
+  }
+
   sections.push(
     ...makeSection(
       10,
       makeVector(funcs.map((fn) => {
-        const localDecl = fn.localCount > 0 ? [1, ...encodeUnsignedLeb128(fn.localCount), VALTYPE_I32] : [0x00];
+        const groups: Array<{ count: number; valType: number }> = [];
+        for (const lt of fn.localTypes) {
+          const prev = groups[groups.length - 1];
+          if (prev && prev.valType === lt) prev.count++;
+          else groups.push({ count: 1, valType: lt });
+        }
+        const localDecl = [
+          ...encodeUnsignedLeb128(groups.length),
+          ...groups.flatMap((g) => [...encodeUnsignedLeb128(g.count), g.valType]),
+        ];
         const b = [...localDecl, ...fn.body, OP_END];
         return [...encodeUnsignedLeb128(b.length), ...b];
       }))
@@ -2293,14 +3401,22 @@ export function parseWatSubset(wat: string): { ok: boolean; bytes: Uint8Array; e
       ...makeSection(
         11,
         makeVector(
-          dataSegments.map((seg) => [
-            0x00, // active memory 0
-            OP_I32_CONST,
-            ...encodeSignedLeb128(seg.offset),
-            OP_END,
-            ...encodeUnsignedLeb128(seg.bytes.length),
-            ...seg.bytes,
-          ])
+          dataSegments.map((seg) =>
+            seg.mode === 'active'
+              ? [
+                  0x00, // active memory 0
+                  OP_I32_CONST,
+                  ...encodeSignedLeb128(seg.offset),
+                  OP_END,
+                  ...encodeUnsignedLeb128(seg.bytes.length),
+                  ...seg.bytes,
+                ]
+              : [
+                  0x01, // passive data segment
+                  ...encodeUnsignedLeb128(seg.bytes.length),
+                  ...seg.bytes,
+                ]
+          )
         )
       )
     );

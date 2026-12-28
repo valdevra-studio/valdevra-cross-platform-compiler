@@ -101,7 +101,7 @@ test('linkElf64Executable emits valid ARM64 R+X ET_EXEC binary with AArch64 SYS_
   assert.equal(view.getUint32(0x1008, true), 0xd4000001);
 });
 
-test('linkPe32PlusExecutable emits valid W^X Windows PE32+ executables for x86-64 and ARM64', () => {
+test('linkPe32PlusExecutable emits valid W^X Windows PE32+ executables with KERNEL32.DLL!ExitProcess IAT for x86-64 and ARM64', () => {
   const parsed = parseLanguageToVlir({ languageId: 'c', fileName: 'main.c', source: 'int main(void) { return 42; }\n' });
   const vlir = optimizeVlir(parsed.vlir).module;
 
@@ -117,11 +117,46 @@ test('linkPe32PlusExecutable emits valid W^X Windows PE32+ executables for x86-6
     assert.equal(info.arch, arch);
     assert.equal(info.subsystem, 3); // WINDOWS_CUI
     assert.equal(info.dllCharacteristics & 0x0100, 0x0100); // NX_COMPAT (DEP)
-    assert.equal(info.sections.length, 1);
+    assert.equal(info.sections.length, 2);
     assert.equal(info.sections[0].name, '.text');
-    // Strictly R+X, NO MEM_WRITE (0x80000000)
+    assert.equal(info.sections[1].name, '.idata');
+    // .text strictly R+X, NO MEM_WRITE (0x80000000)
     assert.equal((info.sections[0].characteristics & 0x80000000) >>> 0, 0);
     assert.equal((info.sections[0].characteristics & 0x60000000) >>> 0, 0x60000000);
+    // .idata strictly R-only initialized data, NO MEM_EXECUTE (0x20000000) and NO MEM_WRITE (0x80000000)
+    assert.equal((info.sections[1].characteristics & 0x20000000) >>> 0, 0);
+    assert.equal((info.sections[1].characteristics & 0x80000000) >>> 0, 0);
+    assert.equal((info.sections[1].characteristics & 0x40000040) >>> 0, 0x40000040);
+
+    // Import Directory & IAT Directory bind KERNEL32.DLL!ExitProcess
+    assert.equal(info.importDirectoryRva, info.sections[1].virtualAddress);
+    assert.equal(info.iatDirectoryRva, info.sections[1].virtualAddress + 0x38);
+    assert.deepEqual(info.importedDlls, ['KERNEL32.DLL']);
+    assert.deepEqual(info.importedFunctions, [
+      {
+        dll: 'KERNEL32.DLL',
+        name: 'ExitProcess',
+        hint: 0,
+        iatRva: info.iatDirectoryRva,
+      },
+    ]);
+
+    // Verify trampoline actually invokes the IAT ExitProcess thunk
+    const v = new DataView(linked.bytes.buffer, linked.bytes.byteOffset, linked.bytes.byteLength);
+    const textOff = info.sections[0].rawOffset;
+    if (arch === 'x86-64') {
+      // call qword ptr [rip + disp32] at _start + 11 (next RIP = entryRva + 17)
+      assert.equal(linked.bytes[textOff + 11], 0xff);
+      assert.equal(linked.bytes[textOff + 12], 0x15);
+      const disp = v.getInt32(textOff + 13, true);
+      assert.equal(info.entryRva + 17 + disp, info.iatDirectoryRva);
+      assert.equal(linked.bytes[textOff + 17], 0xcc); // int3
+    } else {
+      // adrp x16, iat_page; ldr x16, [x16, #iat_lo12]; blr x16; brk #0
+      assert.equal((v.getUint32(textOff + 16, true) & 0xffc003ff) >>> 0, 0xf9400210);
+      assert.equal(v.getUint32(textOff + 20, true), 0xd63f0200);
+      assert.equal(v.getUint32(textOff + 24, true), 0xd4200000);
+    }
   }
 
   // Validator catches tampered W+X section permissions
@@ -132,6 +167,13 @@ test('linkPe32PlusExecutable emits valid W^X Windows PE32+ executables for x86-6
   view.setUint32(secCharOff, 0xe0000020, true); // W+R+X
   assert.equal(inspectPe32PlusExecutable(tampered).valid, false);
   assert.match(inspectPe32PlusExecutable(tampered).error ?? '', /W\^X/);
+
+  // Validator catches tampered out-of-bounds Import Directory RVA
+  const badImport = new Uint8Array(valid);
+  const badImportView = new DataView(badImport.buffer);
+  badImportView.setUint32(0x98 + 112 + 8, 0xdead0000, true);
+  assert.equal(inspectPe32PlusExecutable(badImport).valid, false);
+  assert.match(inspectPe32PlusExecutable(badImport).error ?? '', /Import directory RVA/);
 
   // Missing entry -> LNK-001
   const missing = linkPe32PlusExecutable(vlir, { entryName: 'absent' });
@@ -283,7 +325,7 @@ test('ARM64 multi-function ELF64, PE32+, and Mach-O 64 patch exact bl imm26 bran
   ].join('\n');
   const parsed = parseLanguageToVlir({ languageId: 'c', fileName: 'arm_call.c', source: cSrc });
   assert.equal(parsed.ok, true);
-  const vlir = optimizeVlir(parsed.vlir).module;
+  const vlir = optimizeVlir(parsed.vlir, { inlineLeaves: false }).module;
 
   const elf = linkElf64Executable(vlir, { entryName: 'main', arch: 'arm64' });
   assert.equal(elf.ok, true, elf.note);
@@ -721,10 +763,57 @@ test('ELF64 x86-64 prints .rodata strings and signed i32 values (including 0, -4
   assert.equal(infoArm.programHeaders[1].flags, 4);
   assert.ok(linkedArm.linkedSymbols.some((s) => s.name === '__valdevra_print_i32'));
 
-  // Honesty check: PE32+ and Mach-O 64 reject Linux SYS_write intrinsics with LNK-005
-  const pe = linkPe32PlusExecutable(vlir, { entryName: 'main', arch: 'x86-64' });
-  assert.equal(pe.ok, false);
-  assert.ok(pe.diagnostics.some((d) => d.code === 'LNK-005'));
+  // PE32+ emits W^X .text R+X, .rodata R-only, .idata R-only binding ExitProcess/GetStdHandle/WriteFile
+  for (const arch of ['x86-64', 'arm64'] as const) {
+    const pe = linkPe32PlusExecutable(vlir, { entryName: 'main', arch });
+    assert.equal(pe.ok, true, pe.note);
+    const peInfo = inspectPe32PlusExecutable(pe.bytes);
+    assert.equal(peInfo.valid, true, peInfo.error);
+    assert.deepEqual(
+      peInfo.sections.map((s) => s.name),
+      ['.text', '.rodata', '.idata']
+    );
+    // Strict W^X: .text R+X, .rodata R-only, .idata R-only
+    assert.equal((peInfo.sections[0].characteristics & 0x80000000) >>> 0, 0);
+    assert.equal((peInfo.sections[1].characteristics & 0xa0000000) >>> 0, 0);
+    assert.equal((peInfo.sections[2].characteristics & 0xa0000000) >>> 0, 0);
+    assert.deepEqual(peInfo.importedDlls, ['KERNEL32.DLL']);
+    assert.deepEqual(
+      peInfo.importedFunctions.map((f) => f.name),
+      ['ExitProcess', 'GetStdHandle', 'WriteFile']
+    );
+    const writeHelper = pe.linkedSymbols.find((s) => s.name === '__valdevra_write_str');
+    assert.ok(writeHelper, `Expected __valdevra_write_str symbol in PE32+ ${arch}`);
+    assert.ok(pe.linkedSymbols.some((s) => s.name === '__valdevra_print_i32'));
+
+    // Verify helper machine code resolves directly to GetStdHandle and WriteFile IAT slots
+    const gshIat = peInfo.importedFunctions.find((f) => f.name === 'GetStdHandle')!.iatRva;
+    const wfIat = peInfo.importedFunctions.find((f) => f.name === 'WriteFile')!.iatRva;
+    const textSec = peInfo.sections[0];
+    const helperFileOff = textSec.rawOffset + (writeHelper.vaddr - (peInfo.imageBase + textSec.virtualAddress));
+    const dv = new DataView(pe.bytes.buffer, pe.bytes.byteOffset, pe.bytes.byteLength);
+    if (arch === 'x86-64') {
+      assert.equal(pe.bytes[helperFileOff + 0x1c], 0xff);
+      assert.equal(pe.bytes[helperFileOff + 0x1d], 0x15);
+      const gshDisp = dv.getInt32(helperFileOff + 0x1e, true);
+      const gshNextRva = writeHelper.vaddr - peInfo.imageBase + 0x22;
+      assert.equal(gshNextRva + gshDisp, gshIat);
+
+      assert.equal(pe.bytes[helperFileOff + 0x39], 0xff);
+      assert.equal(pe.bytes[helperFileOff + 0x3a], 0x15);
+      const wfDisp = dv.getInt32(helperFileOff + 0x3b, true);
+      const wfNextRva = writeHelper.vaddr - peInfo.imageBase + 0x3f;
+      assert.equal(wfNextRva + wfDisp, wfIat);
+    } else {
+      // ARM64 adrp x16 + ldr x16, [x16, #lo12] for GetStdHandle (0x24) and WriteFile (0x40)
+      const gshLdr = dv.getUint32(helperFileOff + 0x28, true);
+      const wfLdr = dv.getUint32(helperFileOff + 0x44, true);
+      assert.equal(((gshLdr >>> 10) & 0xfff) << 3, gshIat & 0xfff);
+      assert.equal(((wfLdr >>> 10) & 0xfff) << 3, wfIat & 0xfff);
+    }
+  }
+
+  // Honesty check: Mach-O 64 still rejects stdio intrinsics with LNK-005
   const macho = linkMachO64Executable(vlir, { entryName: 'main', arch: 'arm64' });
   assert.equal(macho.ok, false);
   assert.ok(macho.diagnostics.some((d) => d.code === 'LNK-005'));
@@ -1328,10 +1417,49 @@ test('ELF64 zero-libc SYS_read (read_i32) and stderr SYS_write (fd=2) execute na
   assert.equal(armInfo.programHeaders[1].flags, 4);
   assert.ok(linkedArm.linkedSymbols.some((s) => s.name === '__valdevra_read_i32'));
 
-  // Honesty check: PE32+ and Mach-O 64 reject Linux stdin/stderr with LNK-005
-  const pe = linkPe32PlusExecutable(vlir, { entryName: 'main', arch: 'x86-64' });
-  assert.equal(pe.ok, false);
-  assert.ok(pe.diagnostics.some((d) => d.code === 'LNK-005'));
+  // PE32+ full Win32 console I/O: ExitProcess, GetStdHandle, WriteFile, ReadFile
+  for (const arch of ['x86-64', 'arm64'] as const) {
+    const pe = linkPe32PlusExecutable(vlir, { entryName: 'main', arch });
+    assert.equal(pe.ok, true, pe.note);
+    const peInfo = inspectPe32PlusExecutable(pe.bytes);
+    assert.equal(peInfo.valid, true, peInfo.error);
+    assert.deepEqual(
+      peInfo.sections.map((s) => s.name),
+      ['.text', '.rodata', '.idata']
+    );
+    assert.deepEqual(peInfo.importedDlls, ['KERNEL32.DLL']);
+    assert.deepEqual(
+      peInfo.importedFunctions.map((f) => f.name),
+      ['ExitProcess', 'GetStdHandle', 'WriteFile', 'ReadFile']
+    );
+    const rbHelper = pe.linkedSymbols.find((s) => s.name === '__valdevra_read_byte');
+    assert.ok(rbHelper, `Expected __valdevra_read_byte symbol in PE32+ ${arch}`);
+    assert.ok(pe.linkedSymbols.some((s) => s.name === '__valdevra_read_i32'));
+
+    const gshIat = peInfo.importedFunctions.find((f) => f.name === 'GetStdHandle')!.iatRva;
+    const rfIat = peInfo.importedFunctions.find((f) => f.name === 'ReadFile')!.iatRva;
+    const textSec = peInfo.sections[0];
+    const rbOff = textSec.rawOffset + (rbHelper.vaddr - (peInfo.imageBase + textSec.virtualAddress));
+    const dv = new DataView(pe.bytes.buffer, pe.bytes.byteOffset, pe.bytes.byteLength);
+    if (arch === 'x86-64') {
+      assert.equal(pe.bytes[rbOff + 0x09], 0xff);
+      assert.equal(pe.bytes[rbOff + 0x0a], 0x15);
+      const gshNextRva = rbHelper.vaddr - peInfo.imageBase + 0x0f;
+      assert.equal(gshNextRva + dv.getInt32(rbOff + 0x0b, true), gshIat);
+
+      assert.equal(pe.bytes[rbOff + 0x33], 0xff);
+      assert.equal(pe.bytes[rbOff + 0x34], 0x15);
+      const rfNextRva = rbHelper.vaddr - peInfo.imageBase + 0x39;
+      assert.equal(rfNextRva + dv.getInt32(rbOff + 0x35, true), rfIat);
+    } else {
+      const gshLdr = dv.getUint32(rbOff + 0x14, true);
+      const rfLdr = dv.getUint32(rbOff + 0x30, true);
+      assert.equal(((gshLdr >>> 10) & 0xfff) << 3, gshIat & 0xfff);
+      assert.equal(((rfLdr >>> 10) & 0xfff) << 3, rfIat & 0xfff);
+    }
+  }
+
+  // Honesty check: Mach-O 64 still rejects stdio intrinsics with LNK-005
   const macho = linkMachO64Executable(vlir, { entryName: 'main', arch: 'arm64' });
   assert.equal(macho.ok, false);
   assert.ok(macho.diagnostics.some((d) => d.code === 'LNK-005'));

@@ -18,6 +18,7 @@ import { inspectElf64Executable, linkElf64Objects, linkExecutable, type Executab
 import { emitNativeObject, type NativeArch, type NativeObjectFormat } from '../src/core/native';
 import { lowerVuirToVlir, optimizeVlir } from '../src/core/vlir';
 import { compileVuirToWasm } from '../src/core/wasm';
+import { runProjectAudit, type ProjectAuditReport } from '../src/core/auditor';
 import { createStarterContent, inferLanguageFromFileName } from '../src/core/workspace';
 import type { ToolchainStatus } from '../src/core/types';
 
@@ -485,8 +486,25 @@ const collectEcosystemFilesFromDir = (dirArg: string): EcosystemFileInput[] => {
 let bundleSummary: Parameters<typeof runCliCommand>[1] extends infer C ? (C extends { bundleSummary?: infer B } ? B : undefined) : undefined;
 let verifySummary: Parameters<typeof runCliCommand>[1] extends infer C ? (C extends { verifySummary?: infer V } ? V : undefined) : undefined;
 let ecosystemReport: EcosystemReport | undefined;
+let projectAudit: ProjectAuditReport | undefined;
 let sbomDependencies: string[] | undefined;
 let writtenFiles: string[] = [];
+if (primaryCmd === 'audit' && (filteredArgs.includes('--repo') || filteredArgs.includes('--project'))) {
+  const coreDir = path.resolve(cwd, 'src/core');
+  if (fs.existsSync(coreDir)) {
+    const coreStat = fs.lstatSync(coreDir);
+    if (coreStat.isDirectory() && !coreStat.isSymbolicLink() && coreDir.startsWith(cwd + path.sep)) {
+      const coreFiles = fs
+        .readdirSync(coreDir, { withFileTypes: true })
+        .filter((e) => e.isFile() && !e.isSymbolicLink() && e.name.endsWith('.ts'))
+        .map((e) => ({
+          path: `src/core/${e.name}`,
+          content: fs.readFileSync(path.join(coreDir, e.name), 'utf8'),
+        }));
+      projectAudit = runProjectAudit({ coreFiles });
+    }
+  }
+}
 if (primaryCmd === 'deps') {
   const dirArg = getCliFlag('dir') ?? '.';
   const ecoFiles = collectEcosystemFilesFromDir(dirArg);
@@ -838,6 +856,7 @@ const result = runCliCommand(filteredArgs.join(' ') || 'help', {
   bundleSummary,
   verifySummary,
   ecosystemReport,
+  projectAudit,
 });
 
 if (primaryCmd === 'init' && filteredArgs.includes('--write') && result.exitCode === 0 && result.json && typeof result.json === 'object') {

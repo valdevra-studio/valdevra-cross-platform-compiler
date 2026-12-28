@@ -15,6 +15,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
 import { parseCompilerDiagnostics } from './src/core/adapters.ts';
+import { scanCoreSources } from './src/core/auditor_scan.ts';
 import { TOOLCHAIN_SPECS } from './src/core/registry.ts';
 import type { ToolchainStatus } from './src/core/types.ts';
 
@@ -152,6 +153,28 @@ app.get('/api/doctor', async (req, res) => {
     });
   } catch (err) {
     res.status(500).json({ error: err instanceof Error ? err.message : 'Doctor check failed.' });
+  }
+});
+
+app.get('/api/audit', async (_req, res) => {
+  try {
+    const coreDir = path.join(__dirname, 'src', 'core');
+    const entries = await fs.readdir(coreDir, { withFileTypes: true });
+    const files = await Promise.all(
+      entries
+        .filter((e) => e.isFile() && e.name.endsWith('.ts'))
+        .map(async (e) => ({
+          path: `src/core/${e.name}`,
+          content: await fs.readFile(path.join(coreDir, e.name), 'utf8'),
+        }))
+    );
+    const sourceScan = scanCoreSources(files);
+    res.json({
+      auditedAt: new Date().toISOString(),
+      sourceScan,
+    });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : 'Core source audit failed.' });
   }
 });
 

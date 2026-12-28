@@ -96,6 +96,13 @@ export interface VlirOptimizeResult {
   constantsFolded: number;
   algebraicSimplifications: number;
   deadBlocksRemoved: number;
+  callsInlined: number;
+  branchesFolded: number;
+  cseEliminations: number;
+  hoistedInstructions: number;
+  deadInstructionsRemoved: number;
+  strengthReductions: number;
+  localsForwarded: number;
 }
 
 export function countVlirInstructions(module: VlirModule): number {
@@ -613,21 +620,236 @@ function evalBinaryI32(kind: VlirBinaryOp, a: number, b: number): number | null 
   }
 }
 
+function isInlineablePureLeaf(fn: VlirFunction): boolean {
+  if (fn.blocks.length !== 1) return false;
+  const insts = fn.blocks[0].instructions;
+  if (insts.length === 0 || insts.length > 12) return false;
+  const last = insts[insts.length - 1];
+  if (last.op !== 'ret' || last.value === undefined) return false;
+  for (let i = 0; i < insts.length - 1; i++) {
+    const op = insts[i].op;
+    if (op !== 'param' && op !== 'const' && op !== 'neg' && op !== 'bin' && op !== 'nop') {
+      return false;
+    }
+  }
+  return true;
+}
+
+const COMMUTATIVE_BIN_OPS = new Set<VlirBinaryOp>(['add', 'mul', 'and', 'or', 'xor', 'eq', 'ne']);
+
+function getDefinedReg(inst: VlirInstruction): string | undefined {
+  switch (inst.op) {
+    case 'param':
+    case 'const':
+    case 'neg':
+    case 'bin':
+    case 'load_local':
+    case 'load_elem':
+    case 'read_i32':
+      return inst.dest;
+    case 'call':
+      return inst.dest;
+    default:
+      return undefined;
+  }
+}
+
+function getUsedRegs(inst: VlirInstruction): string[] {
+  switch (inst.op) {
+    case 'neg':
+      return [inst.operand];
+    case 'bin':
+      return [inst.lhs, inst.rhs];
+    case 'call':
+      return inst.args;
+    case 'store_local':
+      return [inst.value];
+    case 'load_elem':
+      return [inst.index];
+    case 'store_elem':
+      return [inst.index, inst.value];
+    case 'write_i32':
+      return [inst.value];
+    case 'br_if':
+      return [inst.cond];
+    case 'ret':
+      return inst.value !== undefined ? [inst.value] : [];
+    default:
+      return [];
+  }
+}
+
+function remapUsedRegs(inst: VlirInstruction, mapReg: (r: string) => string): VlirInstruction {
+  switch (inst.op) {
+    case 'neg':
+      return { ...inst, operand: mapReg(inst.operand) };
+    case 'bin':
+      return { ...inst, lhs: mapReg(inst.lhs), rhs: mapReg(inst.rhs) };
+    case 'call':
+      return { ...inst, args: inst.args.map(mapReg) };
+    case 'store_local':
+      return { ...inst, value: mapReg(inst.value) };
+    case 'load_elem':
+      return { ...inst, index: mapReg(inst.index) };
+    case 'store_elem':
+      return { ...inst, index: mapReg(inst.index), value: mapReg(inst.value) };
+    case 'write_i32':
+      return { ...inst, value: mapReg(inst.value) };
+    case 'br_if':
+      return { ...inst, cond: mapReg(inst.cond) };
+    case 'ret':
+      return inst.value !== undefined ? { ...inst, value: mapReg(inst.value) } : { ...inst };
+    default:
+      return { ...inst };
+  }
+}
+
+function isPureHoistable(inst: VlirInstruction): inst is Extract<VlirInstruction, { op: 'const' | 'neg' | 'bin' }> {
+  if (inst.op === 'const' || inst.op === 'neg') return true;
+  if (inst.op === 'bin') return inst.kind !== 'div_s' && inst.kind !== 'rem_s';
+  return false;
+}
+
+function isPureEliminable(inst: VlirInstruction): boolean {
+  if (inst.op === 'const' || inst.op === 'neg' || inst.op === 'load_local') return true;
+  if (inst.op === 'bin') return inst.kind !== 'div_s' && inst.kind !== 'rem_s';
+  return false;
+}
+
+function countRegDefs(blocks: VlirBasicBlock[]): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const b of blocks) {
+    for (const inst of b.instructions) {
+      const d = getDefinedReg(inst);
+      if (d) counts.set(d, (counts.get(d) ?? 0) + 1);
+    }
+  }
+  return counts;
+}
+
+/**
+ * Computes dominator sets for a reachable CFG rooted at blocks[0].
+ */
+function computeDominators(blocks: VlirBasicBlock[]): {
+  preds: Map<string, string[]>;
+  dom: Map<string, Set<string>>;
+} {
+  const labels = blocks.map((b) => b.label);
+  const labelSet = new Set(labels);
+  const preds = new Map<string, string[]>();
+  const succs = new Map<string, string[]>();
+  for (const l of labels) {
+    preds.set(l, []);
+    succs.set(l, []);
+  }
+  for (const b of blocks) {
+    const last = b.instructions[b.instructions.length - 1];
+    const out: string[] = [];
+    if (last?.op === 'br' && labelSet.has(last.target)) out.push(last.target);
+    else if (last?.op === 'br_if') {
+      if (labelSet.has(last.thenTarget)) out.push(last.thenTarget);
+      if (last.elseTarget !== last.thenTarget && labelSet.has(last.elseTarget)) out.push(last.elseTarget);
+    }
+    succs.set(b.label, out);
+    for (const s of out) preds.get(s)!.push(b.label);
+  }
+
+  const dom = new Map<string, Set<string>>();
+  if (labels.length === 0) return { preds, dom };
+  dom.set(labels[0], new Set([labels[0]]));
+  for (let i = 1; i < labels.length; i++) {
+    dom.set(labels[i], new Set(labels));
+  }
+
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (let i = 1; i < labels.length; i++) {
+      const l = labels[i];
+      const ps = preds.get(l) ?? [];
+      if (ps.length === 0) continue;
+      let nextDom: Set<string> | null = null;
+      for (const p of ps) {
+        const pd = dom.get(p)!;
+        if (nextDom === null) {
+          nextDom = new Set(pd);
+        } else {
+          for (const x of nextDom) {
+            if (!pd.has(x)) nextDom.delete(x);
+          }
+        }
+      }
+      const computed = nextDom ?? new Set<string>();
+      computed.add(l);
+      const prev = dom.get(l)!;
+      if (computed.size !== prev.size || [...computed].some((x) => !prev.has(x))) {
+        dom.set(l, computed);
+        changed = true;
+      }
+    }
+  }
+  return { preds, dom };
+}
+
+function powerOfTwoShift(n: number): number | null {
+  if (n <= 1 || (n & (n - 1)) !== 0) return null;
+  let k = 0;
+  let v = n;
+  while (v > 1) {
+    v >>>= 1;
+    k += 1;
+  }
+  return k >= 1 && k <= 30 ? k : null;
+}
+
 /**
  * Optimizes a VLIR v1.0 module using Valdevra-owned passes:
- * - Constant folding (const-const binops & neg)
- * - Algebraic simplification (x + 0, x - 0, x * 1, x * 0)
- * - Dead basic-block elimination (unreachable blocks from entry)
+ * - Small pure-leaf single-block function inlining (vlir-leaf-inline)
+ * - Constant folding (vlir-constant-folding)
+ * - Algebraic simplification & bitwise/self/double-neg identities (vlir-algebraic-simplify)
+ * - Strength reduction: power-of-2 mul -> shl, mul -1 -> neg, div_s/rem_s 1 (vlir-strength-reduction)
+ * - Constant & degenerate branch folding (vlir-branch-folding)
+ * - Dead basic-block elimination (vlir-dead-block-elim)
+ * - Natural-loop invariant code motion (vlir-licm)
+ * - Intra-block store-to-load & redundant-load forwarding (vlir-store-load-fwd)
+ * - Local common subexpression elimination (vlir-cse)
+ * - Fixed-point dead instruction elimination (vlir-dce)
  */
-export function optimizeVlir(module: VlirModule): VlirOptimizeResult {
+export function optimizeVlir(
+  module: VlirModule,
+  options?: { inlineLeaves?: boolean }
+): VlirOptimizeResult {
   const instructionsBefore = countVlirInstructions(module);
+  const inlineLeaves = options?.inlineLeaves ?? true;
   let constantsFolded = 0;
   let algebraicSimplifications = 0;
   let deadBlocksRemoved = 0;
+  let callsInlined = 0;
+  let branchesFolded = 0;
+  let cseEliminations = 0;
+  let hoistedInstructions = 0;
+  let deadInstructionsRemoved = 0;
+  let strengthReductions = 0;
+  let localsForwarded = 0;
+
+  // Identify pure single-block leaf functions eligible for intra-module inlining.
+  // Original definitions are preserved so exported symbols and ABI tables stay intact.
+  const inlineableLeaves = new Map<string, VlirFunction>();
+  if (inlineLeaves) {
+    for (const fn of module.functions) {
+      if (isInlineablePureLeaf(fn)) {
+        inlineableLeaves.set(fn.name, fn);
+      }
+    }
+  }
 
   const optimizedFunctions: VlirFunction[] = module.functions.map((fn) => {
     const constValues = new Map<string, number>();
     const aliases = new Map<string, string>();
+    const negSources = new Map<string, string>();
+    let inlineCounter = 0;
+    let srCounter = 0;
+
     const resolve = (reg: string): string => {
       let cur = reg;
       const seen = new Set<string>();
@@ -638,100 +860,226 @@ export function optimizeVlir(module: VlirModule): VlirOptimizeResult {
       return cur;
     };
 
-    // Pass 1: constant folding & algebraic simplification
+    const emitFolded = (inst: VlirInstruction, out: VlirInstruction[]): void => {
+      if (inst.op === 'const') {
+        constValues.set(inst.dest, inst.value | 0);
+        out.push({ ...inst });
+        return;
+      }
+      if (inst.op === 'neg') {
+        const src = resolve(inst.operand);
+        if (constValues.has(src)) {
+          const val = (-constValues.get(src)!) | 0;
+          constValues.set(inst.dest, val);
+          out.push({ op: 'const', dest: inst.dest, type: inst.type, value: val });
+          constantsFolded += 1;
+          return;
+        }
+        const orig = negSources.get(src);
+        if (orig !== undefined) {
+          aliases.set(inst.dest, resolve(orig));
+          algebraicSimplifications += 1;
+          return;
+        }
+        negSources.set(inst.dest, src);
+        out.push({ ...inst, operand: src });
+        return;
+      }
+      if (inst.op === 'bin') {
+        const lhs = resolve(inst.lhs);
+        const rhs = resolve(inst.rhs);
+        const lConst = constValues.get(lhs);
+        const rConst = constValues.get(rhs);
+        if (lConst !== undefined && rConst !== undefined) {
+          const folded = evalBinaryI32(inst.kind, lConst, rConst);
+          if (folded !== null) {
+            constValues.set(inst.dest, folded);
+            out.push({ op: 'const', dest: inst.dest, type: inst.type, value: folded });
+            constantsFolded += 1;
+            return;
+          }
+        }
+        // Self-register algebraic identities
+        if (lhs === rhs && (inst.kind === 'sub' || inst.kind === 'xor')) {
+          constValues.set(inst.dest, 0);
+          out.push({ op: 'const', dest: inst.dest, type: inst.type, value: 0 });
+          algebraicSimplifications += 1;
+          return;
+        }
+        if (lhs === rhs && (inst.kind === 'and' || inst.kind === 'or')) {
+          aliases.set(inst.dest, lhs);
+          algebraicSimplifications += 1;
+          return;
+        }
+        // Constant-operand algebraic identities
+        if ((inst.kind === 'add' || inst.kind === 'sub' || inst.kind === 'or' || inst.kind === 'xor' || inst.kind === 'shl' || inst.kind === 'shr_s') && rConst === 0) {
+          aliases.set(inst.dest, lhs);
+          algebraicSimplifications += 1;
+          return;
+        }
+        if ((inst.kind === 'add' || inst.kind === 'or' || inst.kind === 'xor') && lConst === 0) {
+          aliases.set(inst.dest, rhs);
+          algebraicSimplifications += 1;
+          return;
+        }
+        if (inst.kind === 'mul' && rConst === 1) {
+          aliases.set(inst.dest, lhs);
+          algebraicSimplifications += 1;
+          return;
+        }
+        if (inst.kind === 'mul' && lConst === 1) {
+          aliases.set(inst.dest, rhs);
+          algebraicSimplifications += 1;
+          return;
+        }
+        if ((inst.kind === 'mul' || inst.kind === 'and') && (lConst === 0 || rConst === 0)) {
+          constValues.set(inst.dest, 0);
+          out.push({ op: 'const', dest: inst.dest, type: inst.type, value: 0 });
+          algebraicSimplifications += 1;
+          return;
+        }
+        if (inst.kind === 'div_s' && rConst === 1) {
+          aliases.set(inst.dest, lhs);
+          algebraicSimplifications += 1;
+          return;
+        }
+        if (inst.kind === 'rem_s' && rConst === 1) {
+          constValues.set(inst.dest, 0);
+          out.push({ op: 'const', dest: inst.dest, type: inst.type, value: 0 });
+          algebraicSimplifications += 1;
+          return;
+        }
+        // Strength reduction: mul by -1 -> neg, mul by 2^k -> shl by k (exact mod 2^32)
+        if (inst.kind === 'mul' && rConst === -1) {
+          negSources.set(inst.dest, lhs);
+          out.push({ op: 'neg', dest: inst.dest, type: inst.type, operand: lhs });
+          strengthReductions += 1;
+          return;
+        }
+        if (inst.kind === 'mul' && lConst === -1) {
+          negSources.set(inst.dest, rhs);
+          out.push({ op: 'neg', dest: inst.dest, type: inst.type, operand: rhs });
+          strengthReductions += 1;
+          return;
+        }
+        if (inst.kind === 'mul' && rConst !== undefined) {
+          const shift = powerOfTwoShift(rConst);
+          if (shift !== null) {
+            const shReg = `%__sr${srCounter++}`;
+            constValues.set(shReg, shift);
+            out.push({ op: 'const', dest: shReg, type: 'i32', value: shift });
+            out.push({ op: 'bin', dest: inst.dest, type: inst.type, kind: 'shl', lhs, rhs: shReg });
+            strengthReductions += 1;
+            return;
+          }
+        }
+        if (inst.kind === 'mul' && lConst !== undefined) {
+          const shift = powerOfTwoShift(lConst);
+          if (shift !== null) {
+            const shReg = `%__sr${srCounter++}`;
+            constValues.set(shReg, shift);
+            out.push({ op: 'const', dest: shReg, type: 'i32', value: shift });
+            out.push({ op: 'bin', dest: inst.dest, type: inst.type, kind: 'shl', lhs: rhs, rhs: shReg });
+            strengthReductions += 1;
+            return;
+          }
+        }
+        out.push({ ...inst, lhs, rhs });
+        return;
+      }
+      if (inst.op === 'ret') {
+        out.push({ op: 'ret', value: inst.value !== undefined ? resolve(inst.value) : undefined });
+        return;
+      }
+      if (inst.op === 'br_if') {
+        const cond = resolve(inst.cond);
+        const condConst = constValues.get(cond);
+        if (condConst !== undefined) {
+          out.push({ op: 'br', target: condConst !== 0 ? inst.thenTarget : inst.elseTarget });
+          branchesFolded += 1;
+          return;
+        }
+        if (inst.thenTarget === inst.elseTarget) {
+          out.push({ op: 'br', target: inst.thenTarget });
+          branchesFolded += 1;
+          return;
+        }
+        out.push({ ...inst, cond });
+        return;
+      }
+      if (inst.op === 'store_local') {
+        out.push({ ...inst, value: resolve(inst.value) });
+        return;
+      }
+      if (inst.op === 'load_elem') {
+        out.push({ ...inst, index: resolve(inst.index) });
+        return;
+      }
+      if (inst.op === 'store_elem') {
+        out.push({ ...inst, index: resolve(inst.index), value: resolve(inst.value) });
+        return;
+      }
+      if (inst.op === 'write_i32') {
+        out.push({ ...inst, value: resolve(inst.value) });
+        return;
+      }
+      out.push({ ...inst });
+    };
+
+    // Pass 1: pure-leaf inlining, constant folding, algebraic simplification, constant branch folding
     const blocks = fn.blocks.map((block) => {
       const out: VlirInstruction[] = [];
       for (const inst of block.instructions) {
-        if (inst.op === 'const') {
-          constValues.set(inst.dest, inst.value | 0);
-          out.push({ ...inst });
-          continue;
-        }
-        if (inst.op === 'neg') {
-          const src = resolve(inst.operand);
-          if (constValues.has(src)) {
-            const val = (-constValues.get(src)!) | 0;
-            constValues.set(inst.dest, val);
-            out.push({ op: 'const', dest: inst.dest, type: inst.type, value: val });
-            constantsFolded += 1;
-            continue;
-          }
-          out.push({ ...inst, operand: src });
-          continue;
-        }
-        if (inst.op === 'bin') {
-          const lhs = resolve(inst.lhs);
-          const rhs = resolve(inst.rhs);
-          const lConst = constValues.get(lhs);
-          const rConst = constValues.get(rhs);
-          if (lConst !== undefined && rConst !== undefined) {
-            const folded = evalBinaryI32(inst.kind, lConst, rConst);
-            if (folded !== null) {
-              constValues.set(inst.dest, folded);
-              out.push({ op: 'const', dest: inst.dest, type: inst.type, value: folded });
-              constantsFolded += 1;
+        if (inst.op === 'call') {
+          const resolvedArgs = inst.args.map(resolve);
+          const callee = inlineableLeaves.get(inst.callee);
+          if (
+            callee &&
+            callee.name !== fn.name &&
+            inst.dest !== undefined &&
+            resolvedArgs.length === callee.params.length
+          ) {
+            const siteId = inlineCounter++;
+            const calleeInsts = callee.blocks[0].instructions;
+            const regMap = new Map<string, string>();
+            let failedMap = false;
+            for (let i = 0; i < calleeInsts.length - 1; i++) {
+              const ci = calleeInsts[i];
+              if (ci.op === 'param') {
+                const argReg = resolvedArgs[ci.index];
+                if (!argReg) { failedMap = true; break; }
+                regMap.set(ci.dest, argReg);
+              } else if (ci.op === 'const') {
+                const fresh = `%__inl${siteId}_${i}`;
+                regMap.set(ci.dest, fresh);
+                emitFolded({ op: 'const', dest: fresh, type: ci.type, value: ci.value }, out);
+              } else if (ci.op === 'neg') {
+                const opReg = regMap.get(ci.operand);
+                if (!opReg) { failedMap = true; break; }
+                const fresh = `%__inl${siteId}_${i}`;
+                regMap.set(ci.dest, fresh);
+                emitFolded({ op: 'neg', dest: fresh, type: ci.type, operand: opReg }, out);
+              } else if (ci.op === 'bin') {
+                const lReg = regMap.get(ci.lhs);
+                const rReg = regMap.get(ci.rhs);
+                if (!lReg || !rReg) { failedMap = true; break; }
+                const fresh = `%__inl${siteId}_${i}`;
+                regMap.set(ci.dest, fresh);
+                emitFolded({ op: 'bin', dest: fresh, type: ci.type, kind: ci.kind, lhs: lReg, rhs: rReg }, out);
+              }
+            }
+            const retInst = calleeInsts[calleeInsts.length - 1];
+            const retVal = retInst.op === 'ret' && retInst.value !== undefined ? regMap.get(retInst.value) : undefined;
+            if (!failedMap && retVal !== undefined) {
+              aliases.set(inst.dest, resolve(retVal));
+              callsInlined += 1;
               continue;
             }
           }
-          // Algebraic identities
-          if ((inst.kind === 'add' || inst.kind === 'sub') && rConst === 0) {
-            aliases.set(inst.dest, lhs);
-            algebraicSimplifications += 1;
-            continue;
-          }
-          if (inst.kind === 'add' && lConst === 0) {
-            aliases.set(inst.dest, rhs);
-            algebraicSimplifications += 1;
-            continue;
-          }
-          if (inst.kind === 'mul' && rConst === 1) {
-            aliases.set(inst.dest, lhs);
-            algebraicSimplifications += 1;
-            continue;
-          }
-          if (inst.kind === 'mul' && lConst === 1) {
-            aliases.set(inst.dest, rhs);
-            algebraicSimplifications += 1;
-            continue;
-          }
-          if (inst.kind === 'mul' && (lConst === 0 || rConst === 0)) {
-            constValues.set(inst.dest, 0);
-            out.push({ op: 'const', dest: inst.dest, type: inst.type, value: 0 });
-            algebraicSimplifications += 1;
-            continue;
-          }
-          out.push({ ...inst, lhs, rhs });
+          out.push({ ...inst, args: resolvedArgs });
           continue;
         }
-        if (inst.op === 'ret') {
-          out.push({ op: 'ret', value: inst.value !== undefined ? resolve(inst.value) : undefined });
-          continue;
-        }
-        if (inst.op === 'br_if') {
-          out.push({ ...inst, cond: resolve(inst.cond) });
-          continue;
-        }
-        if (inst.op === 'call') {
-          out.push({ ...inst, args: inst.args.map(resolve) });
-          continue;
-        }
-        if (inst.op === 'store_local') {
-          out.push({ ...inst, value: resolve(inst.value) });
-          continue;
-        }
-        if (inst.op === 'load_elem') {
-          out.push({ ...inst, index: resolve(inst.index) });
-          continue;
-        }
-        if (inst.op === 'store_elem') {
-          out.push({ ...inst, index: resolve(inst.index), value: resolve(inst.value) });
-          continue;
-        }
-        if (inst.op === 'write_i32') {
-          out.push({ ...inst, value: resolve(inst.value) });
-          continue;
-        }
-        out.push({ ...inst });
+        emitFolded(inst, out);
       }
       return { label: block.label, instructions: out };
     });
@@ -756,16 +1104,234 @@ export function optimizeVlir(module: VlirModule): VlirOptimizeResult {
     const keptBlocks = blocks.filter((b) => reachable.has(b.label));
     deadBlocksRemoved += blocks.length - keptBlocks.length;
 
+    // Pass 3: dominator-based natural-loop invariant code motion (vlir-licm)
+    if (keptBlocks.length > 1) {
+      const defCounts = countRegDefs(keptBlocks);
+      const blockIdx = new Map<string, number>();
+      keptBlocks.forEach((b, i) => blockIdx.set(b.label, i));
+      const blockMap = new Map(keptBlocks.map((b) => [b.label, b]));
+      const { preds, dom } = computeDominators(keptBlocks);
+
+      // Collect natural loops grouped by header label
+      const loopLatches = new Map<string, string[]>();
+      for (const b of keptBlocks) {
+        const last = b.instructions[b.instructions.length - 1];
+        const targets: string[] = [];
+        if (last?.op === 'br') targets.push(last.target);
+        else if (last?.op === 'br_if') {
+          targets.push(last.thenTarget);
+          if (last.elseTarget !== last.thenTarget) targets.push(last.elseTarget);
+        }
+        const bDom = dom.get(b.label);
+        if (!bDom) continue;
+        for (const t of targets) {
+          if (bDom.has(t)) {
+            const arr = loopLatches.get(t) ?? [];
+            if (!arr.includes(b.label)) arr.push(b.label);
+            loopLatches.set(t, arr);
+          }
+        }
+      }
+
+      for (const [header, latches] of loopLatches) {
+        // Compute natural loop body via reverse DFS from latches stopping at header
+        const loopSet = new Set<string>([header]);
+        const stack = [...latches];
+        while (stack.length > 0) {
+          const cur = stack.pop()!;
+          if (loopSet.has(cur)) continue;
+          loopSet.add(cur);
+          for (const p of preds.get(cur) ?? []) {
+            if (!loopSet.has(p)) stack.push(p);
+          }
+        }
+
+        // Require a unique external preheader positioned before header with unconditional br
+        const externalPreds = (preds.get(header) ?? []).filter((p) => !loopSet.has(p));
+        if (externalPreds.length !== 1) continue;
+        const preLabel = externalPreds[0];
+        const preBlock = blockMap.get(preLabel);
+        const headerIndex = blockIdx.get(header) ?? -1;
+        const preIndex = blockIdx.get(preLabel) ?? -1;
+        if (!preBlock || preIndex < 0 || preIndex >= headerIndex) continue;
+        const preTerm = preBlock.instructions[preBlock.instructions.length - 1];
+        if (!preTerm || preTerm.op !== 'br' || preTerm.target !== header) continue;
+
+        const loopDefs = new Set<string>();
+        const definedBeforePre = new Set<string>();
+        for (let i = 0; i <= preIndex; i++) {
+          for (const inst of keptBlocks[i].instructions) {
+            const d = getDefinedReg(inst);
+            if (d) definedBeforePre.add(d);
+          }
+        }
+        for (const l of loopSet) {
+          const lb = blockMap.get(l);
+          if (!lb) continue;
+          for (const inst of lb.instructions) {
+            const d = getDefinedReg(inst);
+            if (d) loopDefs.add(d);
+          }
+        }
+
+        // Hoist invariant non-trapping pure instructions to fixed point right before preheader terminator
+        let hoistedAny = true;
+        while (hoistedAny) {
+          hoistedAny = false;
+          for (const l of loopSet) {
+            const lb = blockMap.get(l);
+            if (!lb) continue;
+            const remaining: VlirInstruction[] = [];
+            for (const inst of lb.instructions) {
+              if (
+                isPureHoistable(inst) &&
+                defCounts.get(inst.dest) === 1 &&
+                getUsedRegs(inst).every((r) => !loopDefs.has(r) && definedBeforePre.has(r))
+              ) {
+                preBlock.instructions.splice(preBlock.instructions.length - 1, 0, inst);
+                definedBeforePre.add(inst.dest);
+                loopDefs.delete(inst.dest);
+                hoistedInstructions += 1;
+                hoistedAny = true;
+                continue;
+              }
+              remaining.push(inst);
+            }
+            lb.instructions = remaining;
+          }
+        }
+      }
+    }
+
+    // Pass 3.5: intra-block store-to-load & redundant-load forwarding (vlir-store-load-fwd)
+    const fwdDefCounts = countRegDefs(keptBlocks);
+    const fwdAliases = new Map<string, string>();
+    const resolveFwd = (reg: string): string => {
+      let cur = reg;
+      const seen = new Set<string>();
+      while (fwdAliases.has(cur) && !seen.has(cur)) {
+        seen.add(cur);
+        cur = fwdAliases.get(cur)!;
+      }
+      return cur;
+    };
+    const fwdBlocks = keptBlocks.map((block) => {
+      const localValues = new Map<string, string>();
+      const out: VlirInstruction[] = [];
+      for (const rawInst of block.instructions) {
+        const inst = remapUsedRegs(rawInst, resolveFwd);
+        if (inst.op === 'store_local') {
+          localValues.set(inst.slot, inst.value);
+          out.push(inst);
+          continue;
+        }
+        if (inst.op === 'load_local' && fwdDefCounts.get(inst.dest) === 1) {
+          const known = localValues.get(inst.slot);
+          if (known !== undefined) {
+            fwdAliases.set(inst.dest, known);
+            localsForwarded += 1;
+            continue;
+          }
+          localValues.set(inst.slot, inst.dest);
+        }
+        out.push(inst);
+      }
+      return { label: block.label, instructions: out };
+    });
+
+    // Pass 4: local common subexpression elimination within each basic block (vlir-cse)
+    const cseDefCounts = countRegDefs(fwdBlocks);
+    const cseAliases = new Map<string, string>();
+    const resolveCse = (reg: string): string => {
+      let cur = reg;
+      const seen = new Set<string>();
+      while (cseAliases.has(cur) && !seen.has(cur)) {
+        seen.add(cur);
+        cur = cseAliases.get(cur)!;
+      }
+      return cur;
+    };
+    const cseBlocks = fwdBlocks.map((block) => {
+      const exprTable = new Map<string, string>();
+      const out: VlirInstruction[] = [];
+      for (const rawInst of block.instructions) {
+        const inst = remapUsedRegs(rawInst, resolveCse);
+        let key: string | null = null;
+        let dest: string | null = null;
+        if (inst.op === 'const' && cseDefCounts.get(inst.dest) === 1) {
+          key = `c:${inst.type}:${inst.value | 0}`;
+          dest = inst.dest;
+        } else if (inst.op === 'neg' && cseDefCounts.get(inst.dest) === 1) {
+          key = `n:${inst.type}:${inst.operand}`;
+          dest = inst.dest;
+        } else if (inst.op === 'bin' && cseDefCounts.get(inst.dest) === 1) {
+          let a = inst.lhs;
+          let b = inst.rhs;
+          if (COMMUTATIVE_BIN_OPS.has(inst.kind) && b < a) {
+            const tmp = a;
+            a = b;
+            b = tmp;
+          }
+          key = `b:${inst.type}:${inst.kind}:${a}:${b}`;
+          dest = inst.dest;
+        }
+        if (key !== null && dest !== null) {
+          const existing = exprTable.get(key);
+          if (existing !== undefined) {
+            cseAliases.set(dest, existing);
+            cseEliminations += 1;
+            continue;
+          }
+          exprTable.set(key, dest);
+        }
+        out.push(inst);
+      }
+      return { label: block.label, instructions: out };
+    });
+
+    // Pass 5: fixed-point dead instruction elimination (vlir-dce)
+    let dceBlocks = cseBlocks;
+    let removedInPass = true;
+    while (removedInPass) {
+      removedInPass = false;
+      const used = new Set<string>();
+      for (const b of dceBlocks) {
+        for (const inst of b.instructions) {
+          for (const r of getUsedRegs(inst)) used.add(r);
+        }
+      }
+      dceBlocks = dceBlocks.map((b) => {
+        const out: VlirInstruction[] = [];
+        for (const inst of b.instructions) {
+          const d = getDefinedReg(inst);
+          if (d && isPureEliminable(inst) && !used.has(d)) {
+            deadInstructionsRemoved += 1;
+            removedInPass = true;
+            continue;
+          }
+          out.push(inst);
+        }
+        return { label: b.label, instructions: out };
+      });
+    }
+
     return {
       ...fn,
-      blocks: keptBlocks,
+      blocks: dceBlocks,
     };
   });
 
   const passes: string[] = [];
+  if (callsInlined > 0) passes.push('vlir-leaf-inline');
   if (constantsFolded > 0) passes.push('vlir-constant-folding');
   if (algebraicSimplifications > 0) passes.push('vlir-algebraic-simplify');
+  if (strengthReductions > 0) passes.push('vlir-strength-reduction');
+  if (branchesFolded > 0) passes.push('vlir-branch-folding');
   if (deadBlocksRemoved > 0) passes.push('vlir-dead-block-elim');
+  if (hoistedInstructions > 0) passes.push('vlir-licm');
+  if (localsForwarded > 0) passes.push('vlir-store-load-fwd');
+  if (cseEliminations > 0) passes.push('vlir-cse');
+  if (deadInstructionsRemoved > 0) passes.push('vlir-dce');
 
   const next: VlirModule = {
     ...module,
@@ -788,6 +1354,13 @@ export function optimizeVlir(module: VlirModule): VlirOptimizeResult {
     constantsFolded,
     algebraicSimplifications,
     deadBlocksRemoved,
+    callsInlined,
+    branchesFolded,
+    cseEliminations,
+    hoistedInstructions,
+    deadInstructionsRemoved,
+    strengthReductions,
+    localsForwarded,
   };
 }
 

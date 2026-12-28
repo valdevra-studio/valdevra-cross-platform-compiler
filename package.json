@@ -10,8 +10,11 @@
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
+    "typecheck": "tsc --noEmit",
+    "benchmark": "tsx bin/cpc.ts bench --iterations 10",
+    "verify": "npm run typecheck && npm test && npm run build && tsx bin/cpc.ts audit --repo",
     "cpc": "tsx bin/cpc.ts",
-    "test": "tsx --test src/core/compiler.test.ts src/core/bundler.test.ts src/core/sbom.test.ts src/core/workspace.test.ts src/core/diff.test.ts src/core/session.test.ts src/core/packages.test.ts src/core/wasm.test.ts src/core/adapters.test.ts src/core/abi.test.ts src/core/signing.test.ts src/core/vlir.test.ts src/core/vmir.test.ts src/core/native.test.ts src/core/linker.test.ts src/core/frontend_parsers.test.ts src/core/provenance.test.ts src/core/cli.test.ts"
+    "test": "tsx --test src/core/compiler.test.ts src/core/bundler.test.ts src/core/sbom.test.ts src/core/workspace.test.ts src/core/diff.test.ts src/core/session.test.ts src/core/packages.test.ts src/core/wasm.test.ts src/core/adapters.test.ts src/core/abi.test.ts src/core/signing.test.ts src/core/vlir.test.ts src/core/vmir.test.ts src/core/native.test.ts src/core/linker.test.ts src/core/frontend_parsers.test.ts src/core/provenance.test.ts src/core/auditor.test.ts src/core/cli.test.ts"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",

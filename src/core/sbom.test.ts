@@ -37,6 +37,14 @@ test('evaluateReleaseGates fails incompatible exports and flags signing requirem
   });
   const webGates = evaluateReleaseGates(webPlan, []);
   assert.equal(webGates.every((g) => g.status === 'pass'), true);
+
+  const failedAuditGates = evaluateReleaseGates(webPlan, [], {
+    coreAuditPassed: false,
+    coreAuditDetail: 'Audit failed: 1 external runtime import(s) detected in core.',
+  });
+  const coreGate = failedAuditGates.find((g) => g.id === 'core-deps');
+  assert.equal(coreGate?.status, 'fail');
+  assert.match(coreGate?.detail ?? '', /external runtime import/);
 });
 
 test('generateSbom deduplicates and ignores blank dependencies', () => {

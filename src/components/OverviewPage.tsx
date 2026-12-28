@@ -346,33 +346,33 @@ export function OverviewPage({
             <div className="space-y-2.5 max-w-xl">
               <p className="text-xs font-mono text-[#64748B]">01. Intermediate Representation</p>
               <h3 className="text-xl font-display font-semibold text-[#0F172A]">
-                Versioned VUIR v1.0.0 with safe optimization
+                Versioned VUIR, VLIR &amp; VMIR pipeline
               </h3>
               <p className="text-sm text-[#475569] leading-relaxed">
-                Every parsed file lowers to a serializable, schema-validated VUIR module with constant folding, unreachable code elimination, and duplicate import pruning — preserving native language semantics and source locations.
+                Every parsed file lowers through serializable, schema-validated VUIR v1.0.0 into typed VLIR v1.0.0 and target-specific VMIR v1.0.0 (SysV AMD64 and AAPCS64) — preserving original language semantics and source locations.
               </p>
             </div>
             <div className="rounded-md border border-[#E2E8F0] bg-white p-4 font-mono text-xs text-[#334155] flex flex-wrap items-center gap-x-6 gap-y-2">
-              <span>vuirVersion: "1.0.0"</span>
-              <span>strategy: "managed" | "hybrid" | "adapter"</span>
+              <span>VUIR → VLIR → VMIR v1.0.0</span>
+              <span>arch: "x86-64" | "arm64"</span>
               <span>preserveSemantics: true</span>
             </div>
           </article>
 
           <article className="bg-white border border-[#E2E8F0] rounded-lg p-7 space-y-3">
-            <p className="text-xs font-mono text-[#64748B]">02. Native Correctness</p>
+            <p className="text-xs font-mono text-[#64748B]">02. Ownership Modes</p>
             <h3 className="text-xl font-display font-semibold text-[#0F172A]">
-              Official toolchain adapters
+              Mode A native &amp; Mode B adapters
             </h3>
             <p className="text-sm text-[#475569] leading-relaxed">
-              Rust ownership, C/C++ ABI, JVM generics, Swift concurrency, and CPython bytecode stay delegated to their official compilers — never replaced with rough approximations.
+              Valdevra owns its internal VUIR/VLIR/VMIR, WASM, and ELF64 engines (Mode A), while full language grammars, platform SDKs, and signing workflows stay explicitly isolated as optional external toolchains (Mode B).
             </p>
             <button
               type="button"
               onClick={() => onNavigate('toolchains')}
               className="pt-2 inline-flex items-center gap-1.5 text-xs font-medium text-[#1D4ED8] hover:text-[#1E40AF]"
             >
-              Inspect live host toolchains
+              Inspect toolchains &amp; live audit
               <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
             </button>
           </article>

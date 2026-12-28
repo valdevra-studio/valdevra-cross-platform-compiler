@@ -136,7 +136,8 @@ export function generateSbom(params: {
 
 export function evaluateReleaseGates(
   plan: ExportPlan,
-  toolchains: ToolchainStatus[]
+  toolchains: ToolchainStatus[],
+  options?: { coreAuditPassed?: boolean; coreAuditDetail?: string }
 ): ReleaseGateCheck[] {
   const language = getLanguageById(plan.languageId);
   const hostTool = language?.toolchainBinary
@@ -144,13 +145,19 @@ export function evaluateReleaseGates(
     : undefined;
   const requiresExternal = Boolean(language && language.strategy !== 'managed');
   const needsSigning = plan.manifest.signingStatus === 'required-for-distribution';
+  const coreAuditPassed = options?.coreAuditPassed ?? true;
+  const coreAuditDetail =
+    options?.coreAuditDetail ??
+    (coreAuditPassed
+      ? 'Valdevra Core declares zero mandatory third-party runtime dependencies.'
+      : 'Static core dependency audit reported policy violations.');
 
   return [
     {
       id: 'core-deps',
       name: 'Core Dependency Audit',
-      status: 'pass',
-      detail: 'Valdevra Core has zero mandatory third-party runtime dependencies.',
+      status: coreAuditPassed ? 'pass' : 'fail',
+      detail: coreAuditDetail,
     },
     {
       id: 'compat-matrix',

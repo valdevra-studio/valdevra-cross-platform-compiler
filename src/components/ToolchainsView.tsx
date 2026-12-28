@@ -1,5 +1,6 @@
-import { useMemo, useState } from 'react';
-import { CheckCircle2, MinusCircle, RefreshCw, Search, ShieldCheck } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { CheckCircle2, FileCheck2, MinusCircle, RefreshCw, Search, ShieldCheck } from 'lucide-react';
+import { runProjectAudit, type CoreSourceScanResult } from '../core/auditor';
 import { PLUGINS, getLanguageById } from '../core/registry';
 import type { ToolchainStatus } from '../core/types';
 
@@ -13,7 +14,29 @@ interface ToolchainsViewProps {
 export function ToolchainsView({ toolchains, hostInfo, loading, onRefresh }: ToolchainsViewProps) {
   const [filter, setFilter] = useState<'all' | 'available' | 'missing'>('all');
   const [query, setQuery] = useState('');
+  const [sourceScan, setSourceScan] = useState<CoreSourceScanResult | null>(null);
+  const [auditLoading, setAuditLoading] = useState(false);
 
+  const fetchAudit = useCallback(async () => {
+    setAuditLoading(true);
+    try {
+      const res = await fetch('/api/audit');
+      if (res.ok) {
+        const data = (await res.json()) as { sourceScan?: CoreSourceScanResult };
+        if (data.sourceScan) setSourceScan(data.sourceScan);
+      }
+    } catch {
+      // Offline mode still shows registry/provenance evidence report
+    } finally {
+      setAuditLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    fetchAudit();
+  }, [fetchAudit]);
+
+  const auditReport = useMemo(() => runProjectAudit({ sourceScan }), [sourceScan]);
   const detectedCount = useMemo(() => toolchains.filter((t) => t.available).length, [toolchains]);
 
   const filtered = useMemo(() => {
@@ -230,6 +253,118 @@ export function ToolchainsView({ toolchains, hostInfo, loading, onRefresh }: Too
               </div>
             </div>
           ))}
+        </div>
+      </section>
+
+      {/* Automated Project Auditor (Spec Part XIX §39) */}
+      <section aria-label="Automated project auditor" className="space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <FileCheck2 className="w-4 h-4 text-[#475569]" aria-hidden="true" />
+            <h2 className="text-base font-display font-semibold text-[#0F172A]">
+              Automated Project Auditor (Evidence-Based)
+            </h2>
+          </div>
+          <button
+            type="button"
+            onClick={fetchAudit}
+            disabled={auditLoading}
+            className="h-8 px-3 inline-flex items-center gap-1.5 text-xs font-medium rounded-md border border-[#CBD5E1] bg-white text-[#0F172A] hover:bg-[#F8FAFC] disabled:opacity-50 self-start sm:self-auto whitespace-nowrap"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${auditLoading ? 'animate-spin' : ''}`} aria-hidden="true" />
+            Re-run Audit
+          </button>
+        </div>
+
+        <div className="bg-white border border-[#E2E8F0] rounded-lg p-5 space-y-5">
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 pb-5 border-b border-[#E2E8F0] tabular-nums">
+            <div>
+              <div className="text-xs text-[#64748B]">Overall Completion</div>
+              <div className="text-2xl font-display font-semibold text-[#0F172A] mt-0.5">
+                {auditReport.overallCompletionPercent}%
+              </div>
+              <div className="text-[11px] font-mono text-[#64748B] mt-0.5">{auditReport.releaseReadiness}</div>
+            </div>
+            <div>
+              <div className="text-xs text-[#64748B]">Core 3P Runtime Deps</div>
+              <div className={`text-2xl font-display font-semibold mt-0.5 ${auditReport.coreThirdPartyRuntimeDeps === 0 ? 'text-[#15803D]' : 'text-[#B91C1C]'}`}>
+                {auditReport.coreThirdPartyRuntimeDeps}
+              </div>
+              <div className="text-[11px] text-[#64748B] mt-0.5">
+                {auditReport.sourceScan ? `${auditReport.sourceScan.filesScanned} core modules scanned` : 'Registry policy check'}
+              </div>
+            </div>
+            <div>
+              <div className="text-xs text-[#64748B]">Circular Dependencies</div>
+              <div className={`text-2xl font-display font-semibold mt-0.5 ${(auditReport.sourceScan?.circularDependencies.length ?? 0) === 0 ? 'text-[#15803D]' : 'text-[#B91C1C]'}`}>
+                {auditReport.sourceScan ? auditReport.sourceScan.circularDependencies.length : '—'}
+              </div>
+              <div className="text-[11px] text-[#64748B] mt-0.5">
+                {auditReport.sourceScan ? `${auditReport.sourceScan.hostWasmDelegations.length} WASM delegations` : 'Awaiting host scan'}
+              </div>
+            </div>
+            <div>
+              <div className="text-xs text-[#64748B]">Native Subset Parsers</div>
+              <div className="text-2xl font-display font-semibold text-[#0F172A] mt-0.5">
+                {auditReport.languageSummary.withNativeFrontendParser} / {auditReport.languageSummary.total}
+              </div>
+              <div className="text-[11px] text-[#64748B] mt-0.5">
+                {auditReport.sourceScan ? `${auditReport.sourceScan.testFilesFound} unit test suites` : 'VLIR / ELF64 subset'}
+              </div>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4 text-xs">
+            {(
+              [
+                ['Engines (14)', auditReport.engineSummary.completionPercent, `${auditReport.engineSummary.implemented} impl · ${auditReport.engineSummary.partial} partial`],
+                ['Languages (20)', auditReport.languageSummary.completionPercent, `${auditReport.languageSummary.withNativeFrontendParser}/20 VLIR parsers`],
+                ['Architectures', auditReport.architectureSummary.completionPercent, 'x86-64 · ARM64 · WASM · ES'],
+                ['Platforms', auditReport.platformSummary.completionPercent, '5 OS + Web + WASM'],
+                ['Interop', auditReport.interopSummary.completionPercent, `${auditReport.interopSummary.total} contracts`],
+              ] as const
+            ).map(([label, pct, sub]) => (
+              <div key={label} className="space-y-1.5">
+                <div className="flex items-baseline justify-between gap-2">
+                  <span className="font-medium text-[#0F172A]">{label}</span>
+                  <span className="font-mono text-[#334155] tabular-nums">{pct}%</span>
+                </div>
+                <div className="h-1.5 w-full rounded-full bg-[#E2E8F0] overflow-hidden">
+                  <div className="h-full bg-[#1D4ED8] rounded-full" style={{ width: `${pct}%` }} />
+                </div>
+                <div className="text-[11px] text-[#64748B]">{sub}</div>
+              </div>
+            ))}
+          </div>
+
+          {auditReport.findings.length > 0 && (
+            <div className="pt-4 border-t border-[#E2E8F0] space-y-2">
+              <h3 className="text-xs font-semibold text-[#0F172A]">Audit Findings ({auditReport.findings.length})</h3>
+              <ul className="divide-y divide-[#F1F5F9] text-xs">
+                {auditReport.findings.slice(0, 6).map((f) => (
+                  <li key={f.id} className="py-1.5 flex items-start justify-between gap-3">
+                    <span className="text-[#334155]">
+                      <span className="font-mono text-[#0F172A] mr-1.5">{f.id}</span>
+                      {f.file ? <span className="font-mono text-[#64748B] mr-1.5">{f.file}{f.line ? `:${f.line}` : ''}</span> : null}
+                      {f.message}
+                    </span>
+                    <span className={`font-medium uppercase text-[10px] shrink-0 ${f.severity === 'error' ? 'text-[#B91C1C]' : f.severity === 'warning' ? 'text-[#B45309]' : 'text-[#475569]'}`}>
+                      {f.severity}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          <div className="pt-4 border-t border-[#E2E8F0] space-y-1.5">
+            <h3 className="text-xs font-semibold text-[#0F172A]">Documented Engineering Gaps</h3>
+            <ul className="list-disc pl-4 space-y-1 text-xs text-[#475569] leading-relaxed">
+              {auditReport.honestGaps.map((gap, idx) => (
+                <li key={idx}>{gap}</li>
+              ))}
+            </ul>
+          </div>
         </div>
       </section>
     </div>
